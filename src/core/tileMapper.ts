@@ -1,0 +1,595 @@
+import { cardEq, cardKey, type Card } from '@engine/types/card';
+import type { PlayerId } from '@engine/types/game';
+import type { UIState } from '@rz-client/state/gameReducer';
+import {
+  chickenDisplayStatus,
+  chickenTileStatus,
+  type ChickenHighlightRules,
+  type ChickenTileZone,
+} from '@rz-client/components/chickenHighlightState';
+import {
+  resolveRelativeKongSource,
+  resolveTableSide,
+  type InteractionDerived,
+  type TingAnalysisDerived,
+} from './selectors';
+import type {
+  PhysicalTileDescriptor,
+  TableSide,
+  TileHighlightState,
+  TileZone,
+} from './types';
+
+export const PHYSICAL_POOL_SIZE = 112;
+
+interface LogicalTileDraft extends Omit<PhysicalTileDescriptor, 'uid'> {
+  matchSig: string;
+}
+
+/**
+ * 108 张实体麻将牌持久化身份追踪器：
+ * 保证同一张牌从 牌墙 -> 手牌 -> 换牌 -> 待响应焦点 -> 牌河 -> 碰杠区 的跨区迁移始终复用同一个 3D 实体 UID，
+ * 使 Three.js 牌池天然呈现真实的抓牌、甩牌、碰牌聚拢、换三张滑行与推牌亮面物理轨迹。
+ */
+export class TileIdentityTracker {
+  private prevByUid = new Map<number, PhysicalTileDescriptor>();
+
+  reset(): void {
+    this.prevByUid.clear();
+  }
+
+  buildDescriptors(params: {
+    state: UIState;
+    interaction: InteractionDerived;
+    ting: TingAnalysisDerived;
+    chickenRules: ChickenHighlightRules | null;
+    showChickenHighlights: boolean;
+    hoveredHandCard: Card | null;
+    exchangeSelectedIndices: number[];
+    debugSwapEnabled: boolean;
+  }): PhysicalTileDescriptor[] {
+    const {
+      state,
+      interaction,
+      ting,
+      chickenRules,
+      showChickenHighlights,
+      hoveredHandCard,
+      exchangeSelectedIndices,
+      debugSwapEnabled,
+    } = params;
+
+    if (state.phase === 'idle') {
+      this.prevByUid.clear();
+      return [];
+    }
+
+    const activeIds = state.players.map((p) => p.id);
+    const drafts: LogicalTileDraft[] = [];
+    const hasSettlement = Boolean(state.settlement);
+
+    // 找出每位玩家报听时打出的宣言牌（在牌河中横置展示）
+    const baoTingRiverIndexByPlayer = new Map<PlayerId, number>();
+    const riverCounter = new Map<PlayerId, number>();
+    let pendingBaoTingPlayer: PlayerId | null = null;
+    for (const log of state.logEntries) {
+      if (log.action === 'bao_ting') {
+        pendingBaoTingPlayer = log.player;
+      } else if (log.action === 'discard') {
+        const idx = riverCounter.get(log.player) ?? 0;
+        if (pendingBaoTingPlayer === log.player && !baoTingRiverIndexByPlayer.has(log.player)) {
+          baoTingRiverIndexByPlayer.set(log.player, idx);
+          pendingBaoTingPlayer = null;
+        }
+        riverCounter.set(log.player, idx + 1);
+      }
+    }
+
+    // 找出最新一张未被吃碰的落河弃牌
+    let latestDiscardPlayer: PlayerId | null = null;
+    if (!state.pendingDiscard) {
+      for (let i = state.logEntries.length - 1; i >= 0; i--) {
+        const entry = state.logEntries[i];
+        if (entry.action === 'peng' || entry.action === 'ming_gang' || entry.action === 'dian_pao_hu') {
+          break;
+        }
+        if (entry.action === 'discard') {
+          latestDiscardPlayer = entry.player;
+          break;
+        }
+      }
+    }
+
+    const resolveHighlight = (
+      card: Card | null,
+      playerId: PlayerId,
+      chickenZone: ChickenTileZone | null,
+      isRecommended = false,
+      allowSameCard = false,
+    ): TileHighlightState => {
+      if (!card) return 'none';
+
+      if (showChickenHighlights && chickenRules && chickenZone) {
+        const rawStatus = chickenTileStatus(chickenRules, playerId, chickenZone, card);
+        const special =
+          state.specialChicken &&
+          state.specialChicken.playerId === playerId &&
+          state.specialChicken.zone === chickenZone &&
+          cardEq(state.specialChicken.card, card);
+        const display = chickenDisplayStatus(rawStatus, Boolean(special));
+        if (display === 'gold') return 'chicken_gold';
+        if (display === 'special') {
+          return state.specialChicken?.kind === 'responsibility_ji'
+            ? 'chicken_ze'
+            : 'chicken_chong';
+        }
+        if (display === 'fan') return 'chicken_fan';
+        if (display === 'chang') return 'chicken_chang';
+        if (display === 'reverse') return 'chicken_reverse';
+      }
+
+      if (isRecommended) return 'recommended';
+      if (allowSameCard && hoveredHandCard && cardEq(hoveredHandCard, card)) {
+        return 'same_card';
+      }
+      return 'none';
+    };
+
+    // --- 1. 四家手牌、换牌动画扣牌、碰杠副露、牌河 ---
+    for (const player of state.players) {
+      const side = resolveTableSide(activeIds, state.selfPlayerId, player.id);
+      const isSelf = player.id === state.selfPlayerId;
+
+      // 结算时优先使用权威公开手牌
+      const settledCards = state.settlement?.playerCards?.[player.id]?.hand ?? null;
+      const handCards = settledCards ?? player.hand;
+
+      // 开局换牌飞出过场中的扣牌
+      const exAnim = state.exchangeAnimation;
+      const outgoingCount = exAnim ? exAnim.counts[player.id] ?? 0 : 0;
+
+      if (exAnim && isSelf) {
+        // 自己换牌过场：保留手牌 + 换入抬升牌 + 桌前飞出扣牌
+        const displayHand = [...exAnim.kept, ...exAnim.incoming];
+        displayHand.forEach((card, i) => {
+          const isIncoming = i >= exAnim.kept.length;
+          drafts.push({
+            matchSig: `hand-${player.id}-${cardKey(card)}-${i}`,
+            visible: true,
+            card,
+            faceDown: false,
+            zone: 'hand',
+            side,
+            playerId: player.id,
+            slotIndex: i,
+            subIndex: 0,
+            groupTotal: displayHand.length,
+            isExchangeIncoming: isIncoming,
+            highlight: isIncoming ? 'recommended' : 'none',
+          });
+        });
+        exAnim.outgoing.forEach((card, i) => {
+          drafts.push({
+            matchSig: `exout-${player.id}-${i}`,
+            visible: true,
+            card,
+            faceDown: true,
+            zone: 'exchange_out',
+            side,
+            playerId: player.id,
+            slotIndex: i,
+            subIndex: exAnim.direction ?? 0,
+            groupTotal: exAnim.outgoing.length,
+            highlight: 'none',
+          });
+        });
+      } else {
+        const effectiveHandCount = handCards
+          ? handCards.length
+          : Math.max(0, player.handCount - outgoingCount);
+
+        const bestIndex =
+          isSelf && handCards
+            ? player.isBaoTing
+              ? state.lastDrawnIndex ?? -1
+              : handCards.findIndex((c) => cardKey(c) === ting.bestKey)
+            : -1;
+
+        for (let i = 0; i < effectiveHandCount; i++) {
+          const card = handCards ? handCards[i] : null;
+          const hasDrawnGap =
+            isSelf &&
+            !hasSettlement &&
+            !state.exchange &&
+            state.lastDrawnIndex !== null &&
+            i === state.lastDrawnIndex;
+
+          let interactionMeta: PhysicalTileDescriptor['interaction'];
+          let isDimmed = false;
+          let hasTingMarker = false;
+          let isBestTing = false;
+          let isExchangeSelected = false;
+
+          if (isSelf && card && !hasSettlement) {
+            if (state.exchange && state.promptMode === 'exchange') {
+              const rules = state.exchange.rules;
+              const locked = state.exchange.submitted.includes(player.id) || !state.waitingForHuman;
+              const selectedCards = exchangeSelectedIndices
+                .map((idx) => handCards?.[idx])
+                .filter((c): c is Card => Boolean(c));
+              const max =
+                rules.mode === 'equal'
+                  ? rules.count
+                  : Math.min(rules.maxCount, effectiveHandCount);
+              const alreadySelected = exchangeSelectedIndices.includes(i);
+              const canToggle =
+                !locked &&
+                (alreadySelected ||
+                  (selectedCards.length < max &&
+                    (!rules.sameSuit ||
+                      selectedCards.length === 0 ||
+                      card.suit === selectedCards[0].suit)));
+              isExchangeSelected = alreadySelected;
+              isDimmed = !canToggle && !alreadySelected;
+              interactionMeta = {
+                handIndex: i,
+                card,
+                canPlay: canToggle,
+                mode: 'exchange',
+              };
+            } else {
+              const discardAct = interaction.legalDiscards.find((a) => cardEq(a.card, card));
+              const baoTingAct = interaction.baoTingActions.find((a) => cardEq(a.card, card));
+              const isBaoTingCandidate =
+                interaction.handInteractionMode === 'bao_ting' && Boolean(baoTingAct);
+              const isLockedAfterBaoTing =
+                Boolean(player.isBaoTing) &&
+                interaction.canDiscard &&
+                i !== state.lastDrawnIndex;
+              const isEnabled =
+                interaction.handInteractionMode === 'bao_ting'
+                  ? isBaoTingCandidate
+                  : interaction.handInteractionMode === 'normal' &&
+                    interaction.canDiscard &&
+                    !isLockedAfterBaoTing &&
+                    Boolean(discardAct);
+
+              isDimmed =
+                interaction.handInteractionMode === 'locked' ||
+                (interaction.handInteractionMode === 'bao_ting' && !isBaoTingCandidate) ||
+                isLockedAfterBaoTing;
+
+              const tingHint = isEnabled ? ting.discardTingHints.get(cardKey(card)) : undefined;
+              hasTingMarker = Boolean(tingHint || isBaoTingCandidate);
+              isBestTing =
+                Boolean(tingHint) &&
+                interaction.handInteractionMode === 'normal' &&
+                interaction.canDiscard &&
+                i === bestIndex &&
+                cardKey(card) === ting.bestKey;
+
+              interactionMeta = {
+                handIndex: i,
+                card,
+                canPlay: isEnabled && !debugSwapEnabled,
+                mode: interaction.handInteractionMode === 'bao_ting' ? 'bao_ting' : 'discard',
+              };
+            }
+          }
+
+          const isRecommended =
+            isSelf &&
+            !hasSettlement &&
+            interaction.handInteractionMode === 'normal' &&
+            interaction.recommendedHandIndex === i;
+
+          drafts.push({
+            matchSig: `hand-${player.id}-${card ? cardKey(card) : 'back'}-${i}`,
+            visible: true,
+            card,
+            faceDown: !card,
+            zone: 'hand',
+            side,
+            playerId: player.id,
+            slotIndex: i,
+            subIndex: hasSettlement ? 1 : 0, // subIndex=1 标记结算推倒平摊态
+            groupTotal: effectiveHandCount,
+            hasDrawnGap,
+            isDimmed,
+            hasTingMarker,
+            isBestTing,
+            isExchangeSelected,
+            highlight: resolveHighlight(card, player.id, 'hand', isRecommended, false),
+            interaction: interactionMeta,
+          });
+        }
+
+        // 对手换牌过场扣牌
+        if (exAnim && !isSelf && outgoingCount > 0) {
+          for (let i = 0; i < outgoingCount; i++) {
+            drafts.push({
+              matchSig: `exout-${player.id}-${i}`,
+              visible: true,
+              card: null,
+              faceDown: true,
+              zone: 'exchange_out',
+              side,
+              playerId: player.id,
+              slotIndex: i,
+              subIndex: exAnim.direction ?? 0,
+              groupTotal: outgoingCount,
+              highlight: 'none',
+            });
+          }
+        }
+      }
+
+      // --- 2. 碰杠副露区 ---
+      const pengGroupCount = Math.floor(player.pengCards.length / 3);
+      const totalMeldGroups = pengGroupCount + player.gangEntries.length;
+      let meldGroupIdx = 0;
+
+      for (let p = 0; p < player.pengCards.length; p += 3) {
+        const triplet = player.pengCards.slice(p, p + 3);
+        triplet.forEach((card, sub) => {
+          drafts.push({
+            matchSig: `peng-${player.id}-${meldGroupIdx}-${sub}-${cardKey(card)}`,
+            visible: true,
+            card,
+            faceDown: false,
+            zone: 'meld_peng',
+            side,
+            playerId: player.id,
+            slotIndex: meldGroupIdx,
+            subIndex: sub,
+            groupTotal: totalMeldGroups,
+            highlight: resolveHighlight(card, player.id, 'meld', false, true),
+          });
+        });
+        meldGroupIdx += 1;
+      }
+
+      for (const gang of player.gangEntries) {
+        const sourceSide =
+          gang.fromPlayer !== undefined
+            ? resolveTableSide(activeIds, state.selfPlayerId, gang.fromPlayer)
+            : null;
+        const kongDir =
+          sourceSide !== null ? resolveRelativeKongSource(side, sourceSide) : null;
+
+        const baseThree = gang.cards.slice(0, 3);
+        baseThree.forEach((card, sub) => {
+          const isAnDown = gang.type === 'an' && (sub === 0 || sub === 2) && !hasSettlement;
+          drafts.push({
+            matchSig: `gang-${player.id}-${meldGroupIdx}-${sub}-${cardKey(card)}`,
+            visible: true,
+            card: isAnDown ? null : card,
+            faceDown: isAnDown,
+            zone: 'meld_gang',
+            side,
+            playerId: player.id,
+            slotIndex: meldGroupIdx,
+            subIndex: sub,
+            groupTotal: totalMeldGroups,
+            kongSourceDir: sub === 1 ? kongDir : null,
+            highlight: resolveHighlight(card, player.id, 'meld', false, !isAnDown),
+          });
+        });
+
+        const topCard = gang.cards[3] ?? gang.cards[0];
+        drafts.push({
+          matchSig: `gangtop-${player.id}-${meldGroupIdx}-${cardKey(topCard)}`,
+          visible: true,
+          card: topCard,
+          faceDown: false,
+          zone: 'meld_gang_top',
+          side,
+          playerId: player.id,
+          slotIndex: meldGroupIdx,
+          subIndex: 1,
+          groupTotal: totalMeldGroups,
+          kongSourceDir: kongDir,
+          highlight: resolveHighlight(topCard, player.id, 'meld', false, true),
+        });
+
+        meldGroupIdx += 1;
+      }
+
+      // --- 3. 牌河与待响应焦点牌 ---
+      const hasPendingFromThisPlayer =
+        state.pendingDiscard?.playerId === player.id && !hasSettlement;
+
+      player.discards.forEach((card, dIdx) => {
+        const isPendingFocus =
+          hasPendingFromThisPlayer && dIdx === player.discards.length - 1;
+        const isBaoTingDecl = baoTingRiverIndexByPlayer.get(player.id) === dIdx;
+        const isLatest =
+          !isPendingFocus &&
+          latestDiscardPlayer === player.id &&
+          dIdx === player.discards.length - 1 &&
+          !hasSettlement;
+
+        drafts.push({
+          matchSig: isPendingFocus
+            ? `pending-${player.id}-${cardKey(card)}`
+            : `river-${player.id}-${dIdx}-${cardKey(card)}`,
+          visible: true,
+          card,
+          faceDown: false,
+          zone: isPendingFocus ? 'pending_discard' : 'river',
+          side,
+          playerId: player.id,
+          slotIndex: dIdx,
+          subIndex: 0,
+          groupTotal: player.discards.length,
+          isBaoTingDeclaration: isBaoTingDecl,
+          isLatestDiscard: isLatest,
+          highlight: resolveHighlight(card, player.id, 'revealed', false, true),
+        });
+      });
+    }
+
+    // --- 4. 结算翻牌鸡实体牌（从牌墙末端翻开展示） ---
+    const flippedCard = state.settlement?.flippedCard ?? null;
+    const isShowingFanJi =
+      Boolean(flippedCard) &&
+      (state.gameEffects.some((e) => e.kind === 'fan_ji' || e.kind === 'catch_ji') ||
+        showChickenHighlights ||
+        hasSettlement);
+
+    if (isShowingFanJi && flippedCard) {
+      drafts.push({
+        matchSig: `fanji-${cardKey(flippedCard)}`,
+        visible: true,
+        card: flippedCard,
+        faceDown: false,
+        zone: 'fan_ji_flip',
+        side: 2,
+        playerId: null,
+        slotIndex: 0,
+        subIndex: 0,
+        groupTotal: 1,
+        highlight: state.settlement?.jinJiEnabled !== false &&
+          state.settlement?.fanPaiJiCards?.some((f) =>
+            state.settlement?.changJiCards?.some((c) => cardEq(c, f)),
+          )
+          ? 'chicken_gold'
+          : 'chicken_fan',
+      });
+    }
+
+    // --- 5. 四边双层 3D 牌墙 ---
+    const totalDeckSize = (state.gameRules?.allowedSuits.length ?? 3) * 36;
+    const wallCount = Math.max(
+      0,
+      Math.min(totalDeckSize, state.wallRemaining - (isShowingFanJi ? 1 : 0)),
+    );
+    const stacksPerSide = Math.ceil(totalDeckSize / 8); // 108张->14墩/边，72张->9墩/边
+
+    let remainingToPlace = wallCount;
+    for (let s = 0; s < 4 && remainingToPlace > 0; s++) {
+      const wallSide = s as TableSide;
+      for (let col = 0; col < stacksPerSide && remainingToPlace > 0; col++) {
+        for (let layer = 0; layer < 2 && remainingToPlace > 0; layer++) {
+          const wallSerial = wallCount - remainingToPlace;
+          drafts.push({
+            matchSig: `wall-${wallSide}-${col}-${layer}`,
+            visible: true,
+            card: null,
+            faceDown: true,
+            zone: 'wall',
+            side: wallSide,
+            playerId: null,
+            slotIndex: col,
+            subIndex: layer,
+            groupTotal: stacksPerSide,
+            highlight:
+              interaction.seaActive && remainingToPlace <= 4 ? 'recommended' : 'none',
+          });
+          void wallSerial;
+          remainingToPlace -= 1;
+        }
+      }
+    }
+
+    return this.assignUids(drafts);
+  }
+
+  private assignUids(drafts: LogicalTileDraft[]): PhysicalTileDescriptor[] {
+    const usedUids = new Set<number>();
+    const assigned = new Array<PhysicalTileDescriptor | null>(drafts.length).fill(null);
+
+    // 构建上一帧的快速索引
+    const prevList = [...this.prevByUid.values()];
+    const prevBySig = new Map<string, number>();
+    for (const p of prevList) {
+      const sig = this.signatureOf(p);
+      if (!prevBySig.has(sig)) prevBySig.set(sig, p.uid);
+    }
+
+    // Pass 1: 完全同槽位/同签名精确命中（保持静止牌 100% 稳定）
+    drafts.forEach((draft, idx) => {
+      const exactUid = prevBySig.get(draft.matchSig);
+      if (exactUid !== undefined && !usedUids.has(exactUid)) {
+        usedUids.add(exactUid);
+        assigned[idx] = { ...draft, uid: exactUid };
+      }
+    });
+
+    // 收集上一帧未被复用的空闲旧牌（用于跨区域飞行匹配！）
+    const releasedPrev = prevList.filter((p) => !usedUids.has(p.uid));
+
+    // Pass 2: 同牌面跨区迁移匹配（如：手牌打出飞入焦点/牌河、焦点牌滑入碰杠区、换三张归位）
+    drafts.forEach((draft, idx) => {
+      if (assigned[idx] || !draft.card) return;
+      const targetKey = cardKey(draft.card);
+      const matchIdx = releasedPrev.findIndex(
+        (p) =>
+          !usedUids.has(p.uid) &&
+          p.card !== null &&
+          cardKey(p.card) === targetKey &&
+          (p.playerId === draft.playerId ||
+            p.zone === 'pending_discard' ||
+            p.zone === 'river' ||
+            draft.zone === 'meld_peng' ||
+            draft.zone === 'meld_gang'),
+      );
+      if (matchIdx >= 0) {
+        const picked = releasedPrev[matchIdx];
+        usedUids.add(picked.uid);
+        assigned[idx] = { ...draft, uid: picked.uid };
+      }
+    });
+
+    // Pass 3: 牌墙抓牌 / 发牌飞行匹配（牌墙消失的牌飞入新摸手牌或翻鸡位）
+    const releasedWall = releasedPrev.filter((p) => !usedUids.has(p.uid) && p.zone === 'wall');
+    drafts.forEach((draft, idx) => {
+      if (assigned[idx]) return;
+      if (
+        (draft.zone === 'hand' || draft.zone === 'fan_ji_flip' || draft.zone === 'exchange_out') &&
+        releasedWall.length > 0
+      ) {
+        const picked = releasedWall.pop()!;
+        usedUids.add(picked.uid);
+        assigned[idx] = { ...draft, uid: picked.uid };
+      }
+    });
+
+    // Pass 4: 兜底分配剩余池内空闲 UID
+    let nextFreeUid = 0;
+    const result: PhysicalTileDescriptor[] = [];
+    for (let idx = 0; idx < drafts.length; idx++) {
+      if (assigned[idx]) {
+        result.push(assigned[idx]!);
+        continue;
+      }
+      while (usedUids.has(nextFreeUid) && nextFreeUid < PHYSICAL_POOL_SIZE) {
+        nextFreeUid += 1;
+      }
+      if (nextFreeUid >= PHYSICAL_POOL_SIZE) break;
+      usedUids.add(nextFreeUid);
+      result.push({ ...drafts[idx], uid: nextFreeUid });
+    }
+
+    this.prevByUid.clear();
+    for (const item of result) {
+      this.prevByUid.set(item.uid, item);
+    }
+
+    return result;
+  }
+
+  private signatureOf(d: PhysicalTileDescriptor): string {
+    const k = d.card ? cardKey(d.card) : 'back';
+    if (d.zone === 'wall') return `wall-${d.side}-${d.slotIndex}-${d.subIndex}`;
+    if (d.zone === 'hand') return `hand-${d.playerId}-${k}-${d.slotIndex}`;
+    if (d.zone === 'exchange_out') return `exout-${d.playerId}-${d.slotIndex}`;
+    if (d.zone === 'meld_peng') return `peng-${d.playerId}-${d.slotIndex}-${d.subIndex}-${k}`;
+    if (d.zone === 'meld_gang') return `gang-${d.playerId}-${d.slotIndex}-${d.subIndex}-${k}`;
+    if (d.zone === 'meld_gang_top') return `gangtop-${d.playerId}-${d.slotIndex}-${k}`;
+    if (d.zone === 'pending_discard') return `pending-${d.playerId}-${k}`;
+    if (d.zone === 'river') return `river-${d.playerId}-${d.slotIndex}-${k}`;
+    if (d.zone === 'fan_ji_flip') return `fanji-${k}`;
+    return `${d.zone}-${d.uid}`;
+  }
+}

@@ -1,0 +1,440 @@
+import * as THREE from 'three';
+import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
+import type {
+  PhysicalTileDescriptor,
+  TileHighlightState,
+  TileSizeMode,
+} from '../core/types';
+import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
+import { computeTileTarget } from './TableLayoutEngine';
+import type { SpatialAudioManager } from './AudioManager';
+
+interface TileEntity {
+  uid: number;
+  root: THREE.Group;
+  tileMesh: THREE.Mesh;
+  tingDiamond: THREE.Mesh;
+  bestRing: THREE.Mesh;
+  glowHalo: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
+  kongArrow: THREE.Mesh;
+  sealBadge: THREE.Sprite;
+  sealKind: 'none' | 'chong' | 'ze' | 'gold';
+
+  initialized: boolean;
+  descriptor: PhysicalTileDescriptor | null;
+
+  startPos: THREE.Vector3;
+  targetPos: THREE.Vector3;
+  targetQuat: THREE.Quaternion;
+  targetScale: THREE.Vector3;
+  flightElapsed: number;
+  flightDuration: number;
+  arcHeight: number;
+}
+
+const HIGHLIGHT_COLORS: Record<Exclude<TileHighlightState, 'none'>, { hex: number; opacity: number }> = {
+  recommended: { hex: 0x34d399, opacity: 0.52 },
+  same_card: { hex: 0x38bdf8, opacity: 0.56 },
+  chicken_chang: { hex: 0xfbbf24, opacity: 0.48 },
+  chicken_fan: { hex: 0xf59e0b, opacity: 0.58 },
+  chicken_gold: { hex: 0xfde047, opacity: 0.78 },
+  chicken_chong: { hex: 0xef4444, opacity: 0.68 },
+  chicken_ze: { hex: 0xf97316, opacity: 0.68 },
+  chicken_reverse: { hex: 0x64748b, opacity: 0.28 },
+};
+
+/**
+ * 108 (+4 冗余) 张持久化实体麻将牌池：
+ * 统一管理每张牌的平滑插值、抛物线抓打飞行弧线、进听翠玉钻标、最优出牌金环、
+ * 桌面同名牌泛光联动、杠牌来源铜标与贵州捉鸡专属印章光效。
+ */
+export class PhysicalTilePool {
+  readonly group = new THREE.Group();
+  private readonly factory = new RoundedTileFactory();
+  private readonly entities: TileEntity[] = [];
+  private readonly latestPointer: THREE.Mesh;
+  private readonly sealTextures: Record<'chong' | 'ze' | 'gold', THREE.CanvasTexture>;
+
+  // 共享装饰几何体与材质
+  private readonly diamondGeo = new THREE.OctahedronGeometry(0.085, 0);
+  private readonly diamondMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+    metalness: 0.3,
+  });
+  private readonly bestRingGeo = new THREE.TorusGeometry(TILE_W * 0.48, 0.024, 8, 28);
+  private readonly bestRingMat = new THREE.MeshBasicMaterial({
+    color: 0xf5d061,
+    transparent: true,
+    opacity: 0.92,
+  });
+  private readonly haloGeo = new THREE.BoxGeometry(TILE_W + 0.065, TILE_H + 0.065, TILE_D + 0.065);
+  private readonly arrowGeo = new THREE.ConeGeometry(0.075, 0.16, 3);
+  private readonly arrowMat = new THREE.MeshStandardMaterial({
+    color: 0xd6ba7e,
+    emissive: 0x8a6d3b,
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+    metalness: 0.75,
+  });
+
+  constructor(private readonly audio: SpatialAudioManager) {
+    this.sealTextures = {
+      chong: this.createSealTexture('冲', '#b91c1c', '#fef2f2'),
+      ze: this.createSealTexture('责', '#c2410c', '#fff7ed'),
+      gold: this.createSealTexture('金', '#b45309', '#fefce8'),
+    };
+
+    for (let uid = 0; uid < PHYSICAL_POOL_SIZE; uid++) {
+      const entity = this.createEntity(uid);
+      this.entities.push(entity);
+      this.group.add(entity.root);
+    }
+
+    // 最新弃牌上方的悬浮暗金晶锥指针
+    this.latestPointer = new THREE.Mesh(
+      new THREE.ConeGeometry(0.14, 0.32, 4),
+      new THREE.MeshStandardMaterial({
+        color: 0xf5d061,
+        emissive: 0xd99b26,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+        metalness: 0.5,
+      }),
+    );
+    this.latestPointer.rotation.x = Math.PI;
+    this.latestPointer.visible = false;
+    this.group.add(this.latestPointer);
+  }
+
+  private createSealTexture(label: string, bg: string, fg: string): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 96;
+    const ctx = c.getContext('2d')!;
+    ctx.beginPath();
+    ctx.arc(48, 48, 42, 0, Math.PI * 2);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#fde68a';
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.font = '700 48px "PingFang SC", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 48, 51);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createEntity(uid: number): TileEntity {
+    const root = new THREE.Group();
+    root.visible = false;
+
+    const tileMesh = new THREE.Mesh(
+      this.factory.geometry,
+      this.factory.getMaterials(null, false),
+    );
+    tileMesh.castShadow = true;
+    tileMesh.receiveShadow = true;
+    tileMesh.userData = { uid };
+    root.add(tileMesh);
+
+    // 进听翠玉菱形钻标（位于立式手牌顶端）
+    const tingDiamond = new THREE.Mesh(this.diamondGeo, this.diamondMat);
+    tingDiamond.position.set(0, TILE_H / 2 + 0.16, 0.02);
+    tingDiamond.scale.set(0.85, 1.25, 0.85);
+    tingDiamond.visible = false;
+    root.add(tingDiamond);
+
+    // 最优出牌金色椭圆光环（位于手牌顶部钻标周围）
+    const bestRing = new THREE.Mesh(this.bestRingGeo, this.bestRingMat);
+    bestRing.position.set(0, TILE_H / 2 + 0.16, 0.02);
+    bestRing.visible = false;
+    root.add(bestRing);
+
+    // 柔和泛光外罩（用于 AI 推荐、桌面同名牌联动、捉鸡高亮）
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const glowHalo = new THREE.Mesh(this.haloGeo, glowMat);
+    glowHalo.visible = false;
+    root.add(glowHalo);
+
+    // 杠牌来源指向铜箭头
+    const kongArrow = new THREE.Mesh(this.arrowGeo, this.arrowMat);
+    kongArrow.position.set(0, TILE_H / 2 + 0.11, TILE_D / 2 + 0.03);
+    kongArrow.visible = false;
+    root.add(kongArrow);
+
+    // 冲锋鸡 / 责任鸡 / 金鸡印章
+    const sealMat = new THREE.SpriteMaterial({
+      map: this.sealTextures.chong,
+      transparent: true,
+      depthTest: false,
+    });
+    const sealBadge = new THREE.Sprite(sealMat);
+    sealBadge.scale.set(0.28, 0.28, 1);
+    sealBadge.position.set(TILE_W * 0.34, TILE_H * 0.34, TILE_D * 0.62);
+    sealBadge.visible = false;
+    root.add(sealBadge);
+
+    return {
+      uid,
+      root,
+      tileMesh,
+      tingDiamond,
+      bestRing,
+      glowHalo,
+      kongArrow,
+      sealBadge,
+      sealKind: 'none',
+      initialized: false,
+      descriptor: null,
+      startPos: new THREE.Vector3(),
+      targetPos: new THREE.Vector3(),
+      targetQuat: new THREE.Quaternion(),
+      targetScale: new THREE.Vector3(1, 1, 1),
+      flightElapsed: 1,
+      flightDuration: 0.28,
+      arcHeight: 0,
+    };
+  }
+
+  /** 获取当前可供玩家射线拾取的全部手牌 Mesh */
+  getInteractiveHandMeshes(): THREE.Mesh[] {
+    const meshes: THREE.Mesh[] = [];
+    for (const ent of this.entities) {
+      if (ent.root.visible && ent.descriptor?.zone === 'hand' && ent.descriptor.side === 0 && ent.descriptor.interaction) {
+        meshes.push(ent.tileMesh);
+      }
+    }
+    return meshes;
+  }
+
+  getDescriptorByUid(uid: number): PhysicalTileDescriptor | null {
+    return this.entities[uid]?.descriptor ?? null;
+  }
+
+  /** 同步新一帧逻辑牌描述子列表 */
+  syncDescriptors(
+    descriptors: PhysicalTileDescriptor[],
+    opts: {
+      hoveredHandIndex: number | null;
+      touchSelectedHandIndex: number | null;
+      tileSize: TileSizeMode;
+      elapsed: number;
+    },
+  ): void {
+    const activeByUid = new Map<number, PhysicalTileDescriptor>();
+    for (const d of descriptors) {
+      activeByUid.set(d.uid, d);
+    }
+
+    for (const ent of this.entities) {
+      const desc = activeByUid.get(ent.uid);
+      if (!desc || !desc.visible) {
+        ent.root.visible = false;
+        ent.initialized = false;
+        ent.descriptor = null;
+        continue;
+      }
+
+      const prevZone = ent.descriptor?.zone ?? null;
+      ent.descriptor = desc;
+      ent.root.visible = true;
+
+      // 更新牌面材质（象牙白 / 暗淡锁定态）
+      const dimmed = Boolean(desc.isDimmed || desc.highlight === 'chicken_reverse');
+      ent.tileMesh.material = this.factory.getMaterials(desc.card, dimmed);
+
+      // 计算目标空间位姿
+      const isSelfHand = desc.zone === 'hand' && desc.side === 0;
+      const handIdx = desc.interaction?.handIndex ?? -1;
+      const target = computeTileTarget(desc, {
+        isHovered: isSelfHand && opts.hoveredHandIndex === handIdx,
+        isTouchSelected: isSelfHand && opts.touchSelectedHandIndex === handIdx,
+        tileSize: opts.tileSize,
+        elapsed: opts.elapsed,
+      });
+
+      if (!ent.initialized) {
+        ent.root.position.copy(target.position);
+        ent.root.quaternion.copy(target.quaternion);
+        ent.root.scale.copy(target.scale);
+        ent.startPos.copy(target.position);
+        ent.targetPos.copy(target.position);
+        ent.targetQuat.copy(target.quaternion);
+        ent.targetScale.copy(target.scale);
+        ent.flightElapsed = 1;
+        ent.arcHeight = 0;
+        ent.initialized = true;
+      } else {
+        // 检测是否发生了跨区域迁移（抓牌、发牌、出牌、碰杠聚拢、换牌流转）
+        const horizDist = Math.hypot(
+          target.position.x - ent.targetPos.x,
+          target.position.z - ent.targetPos.z,
+        );
+        const zoneChanged = prevZone !== null && prevZone !== desc.zone;
+
+        if (zoneChanged && horizDist > 0.55) {
+          ent.startPos.copy(ent.root.position);
+          ent.flightElapsed = 0;
+          ent.flightDuration =
+            desc.zone === 'pending_discard' || desc.zone === 'river'
+              ? 0.24
+              : desc.zone === 'exchange_out'
+              ? 0.38
+              : 0.30;
+          ent.arcHeight = Math.min(1.35, 0.35 + horizDist * 0.14);
+
+          if (desc.zone === 'pending_discard' || desc.zone === 'river' || desc.zone === 'meld_peng') {
+            this.audio.playTileClack(desc.zone === 'meld_peng' ? 1.25 : 1.0);
+          }
+        }
+        ent.targetPos.copy(target.position);
+        ent.targetQuat.copy(target.quaternion);
+        ent.targetScale.copy(target.scale);
+      }
+
+      // 装饰件显隐与色彩更新
+      ent.tingDiamond.visible = Boolean(desc.hasTingMarker);
+      ent.bestRing.visible = Boolean(desc.isBestTing);
+
+      if (desc.highlight !== 'none') {
+        const cfg = HIGHLIGHT_COLORS[desc.highlight];
+        ent.glowHalo.visible = true;
+        ent.glowHalo.material.color.setHex(cfg.hex);
+        ent.glowHalo.material.opacity = cfg.opacity;
+      } else {
+        ent.glowHalo.visible = false;
+      }
+
+      if (desc.kongSourceDir) {
+        ent.kongArrow.visible = true;
+        ent.kongArrow.rotation.set(
+          0,
+          0,
+          desc.kongSourceDir === 'left'
+            ? Math.PI / 2
+            : desc.kongSourceDir === 'right'
+            ? -Math.PI / 2
+            : 0,
+        );
+      } else {
+        ent.kongArrow.visible = false;
+      }
+
+      const nextSeal: TileEntity['sealKind'] =
+        desc.highlight === 'chicken_chong'
+          ? 'chong'
+          : desc.highlight === 'chicken_ze'
+          ? 'ze'
+          : desc.highlight === 'chicken_gold'
+          ? 'gold'
+          : 'none';
+      if (nextSeal === 'none') {
+        ent.sealBadge.visible = false;
+        ent.sealKind = 'none';
+      } else {
+        ent.sealBadge.visible = true;
+        if (ent.sealKind !== nextSeal) {
+          ent.sealBadge.material.map = this.sealTextures[nextSeal];
+          ent.sealBadge.material.needsUpdate = true;
+          ent.sealKind = nextSeal;
+        }
+      }
+    }
+  }
+
+  /** 更新单帧悬停高度微调与所有实体牌的弹簧/抛物线插值 */
+  tick(
+    dt: number,
+    elapsed: number,
+    hoverState: {
+      hoveredHandIndex: number | null;
+      touchSelectedHandIndex: number | null;
+      draggedHandIndex: number | null;
+      dragOffsetWorld: THREE.Vector3 | null;
+      tileSize: TileSizeMode;
+    },
+  ): void {
+    const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
+    let pointerPlaced = false;
+
+    for (const ent of this.entities) {
+      if (!ent.root.visible || !ent.descriptor) continue;
+      const desc = ent.descriptor;
+
+      // 自己手牌实时响应悬停 / 触屏选中 / 拖拽跟随，无需重建 descriptors
+      if (desc.zone === 'hand' && desc.side === 0 && desc.subIndex === 0) {
+        const handIdx = desc.interaction?.handIndex ?? -1;
+        const t = computeTileTarget(desc, {
+          isHovered: hoverState.hoveredHandIndex === handIdx,
+          isTouchSelected: hoverState.touchSelectedHandIndex === handIdx,
+          tileSize: hoverState.tileSize,
+          elapsed,
+        });
+        if (hoverState.draggedHandIndex === handIdx && hoverState.dragOffsetWorld) {
+          t.position.add(hoverState.dragOffsetWorld);
+          t.position.y += 0.25;
+        }
+        ent.targetPos.copy(t.position);
+        ent.targetQuat.copy(t.quaternion);
+        ent.targetScale.copy(t.scale);
+      }
+
+      // 抛物线跨区飞行或平滑阻尼就位
+      if (ent.flightElapsed < 1) {
+        ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
+        const p = ent.flightElapsed;
+        const ease = 1 - Math.pow(1 - p, 3);
+        ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
+        ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
+      } else {
+        ent.root.position.lerp(ent.targetPos, smooth);
+      }
+
+      ent.root.quaternion.slerp(ent.targetQuat, smooth);
+      ent.root.scale.lerp(ent.targetScale, smooth);
+
+      // 钻标与金环微呼吸动画
+      if (ent.tingDiamond.visible) {
+        ent.tingDiamond.rotation.y = elapsed * 2.2;
+        ent.tingDiamond.position.y = TILE_H / 2 + 0.16 + Math.sin(elapsed * 3.8) * 0.025;
+      }
+      if (ent.bestRing.visible) {
+        ent.bestRing.rotation.z = elapsed * 1.5;
+      }
+      if (ent.glowHalo.visible && desc.highlight === 'chicken_gold') {
+        ent.glowHalo.material.opacity = 0.62 + Math.sin(elapsed * 5) * 0.18;
+      }
+
+      // 最新弃牌跳动金锥指针
+      if (desc.isLatestDiscard || desc.zone === 'pending_discard') {
+        this.latestPointer.position.set(
+          ent.root.position.x,
+          ent.root.position.y + 0.56 + Math.sin(elapsed * 5.2) * 0.08,
+          ent.root.position.z,
+        );
+        this.latestPointer.rotation.y = elapsed * 2.4;
+        this.latestPointer.visible = true;
+        pointerPlaced = true;
+      }
+    }
+
+    if (!pointerPlaced) {
+      this.latestPointer.visible = false;
+    }
+  }
+}

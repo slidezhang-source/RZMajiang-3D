@@ -1,0 +1,405 @@
+.rz3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #091c19;
+  user-select: none;
+}
+
+.rz3d-canvas-host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.rz3d-canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 顶部雅致工具栏 */
+.rz3d-topbar {
+  position: fixed;
+  top: 12px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.rz3d-topbar-left,
+.rz3d-topbar-center,
+.rz3d-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.rz3d-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(12, 36, 33, 0.78);
+  border: 1px solid rgba(214, 186, 126, 0.26);
+  backdrop-filter: blur(10px);
+}
+
+.rz3d-brand-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  color: #f4eddb;
+}
+
+.rz3d-mode-tag {
+  font-size: 12px;
+  color: #9fb8ae;
+  padding-left: 8px;
+  border-left: 1px solid rgba(214, 186, 126, 0.24);
+}
+
+.rz3d-badge-3d {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0c2421;
+  background: linear-gradient(135deg, #ebd29b, #c9a35e);
+}
+
+/* 3D 视角胶囊切换器 */
+.rz3d-cam-group {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(12, 36, 33, 0.8);
+  border: 1px solid rgba(214, 186, 126, 0.25);
+  backdrop-filter: blur(10px);
+}
+
+.rz3d-cam-btn {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #9fb8ae;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.rz3d-cam-btn:hover {
+  color: #f4eddb;
+}
+
+.rz3d-cam-btn.is-active {
+  background: rgba(214, 186, 126, 0.22);
+  color: #f5dfab;
+  font-weight: 600;
+}
+
+.rz3d-popup-anchor {
+  position: relative;
+}
+
+.rz3d-tilesize-select {
+  background: transparent;
+  border: none;
+  color: #f4eddb;
+  font-size: 12px;
+  margin-left: 4px;
+  cursor: pointer;
+}
+
+.rz3d-tilesize-select option {
+  background: #102d2a;
+  color: #f4eddb;
+}
+
+/* 四家座位悬浮铭牌 */
+.rz3d-seat-pill {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: #e6dfd0;
+  background: rgba(12, 36, 33, 0.76);
+  border: 1px solid rgba(214, 186, 126, 0.22);
+  backdrop-filter: blur(8px);
+  z-index: 15;
+  pointer-events: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rz3d-seat-pill.is-active {
+  border-color: #e5c378;
+  box-shadow: 0 0 16px rgba(214, 186, 126, 0.34);
+}
+
+.rz3d-seat-top {
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.rz3d-seat-left {
+  top: 47%;
+  left: 18px;
+  transform: translateY(-50%);
+}
+
+.rz3d-seat-right {
+  top: 47%;
+  right: 18px;
+  transform: translateY(-50%);
+}
+
+.rz3d-seat-bottom {
+  bottom: 18px;
+  left: 20px;
+}
+
+.rz3d-mini-seal {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.rz3d-seal-dealer {
+  background: #d6ba7e;
+  color: #0c2421;
+}
+
+.rz3d-seal-ting {
+  background: #b91c1c;
+  color: #fef2f2;
+}
+
+/* 中央结算回看与换牌状态提示 */
+.rz3d-center-banner {
+  position: fixed;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 22;
+  pointer-events: none;
+}
+
+.rz3d-status-chip {
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  letter-spacing: 0.5px;
+  color: #f5dfab;
+  background: rgba(12, 36, 33, 0.86);
+  border: 1px solid rgba(214, 186, 126, 0.42);
+  backdrop-filter: blur(8px);
+}
+
+.rz3d-view-settlement-btn {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 24px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(23, 60, 54, 0.95), rgba(13, 38, 34, 0.95));
+  border: 1px solid rgba(214, 186, 126, 0.6);
+  color: #f4eddb;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.rz3d-view-settlement-btn span {
+  font-size: 11px;
+  font-weight: 400;
+  color: #9fb8ae;
+}
+
+.rz3d-view-settlement-btn:hover {
+  transform: translateY(-2px);
+  border-color: #f3d58d;
+}
+
+/* 底部操作区：碰/杠/胡/报听栏 & 开局换牌栏 & 搓牌快捷选牌栏 */
+.rz3d-action-zone {
+  position: fixed;
+  bottom: 158px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 26;
+  pointer-events: none;
+}
+
+.rz3d-action-zone button,
+.rz3d-exchange-bar,
+.rz3d-debug-strip {
+  pointer-events: auto;
+}
+
+.rz3d-exchange-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 14px;
+  background: rgba(12, 36, 33, 0.88);
+  border: 1px solid rgba(214, 186, 126, 0.4);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.rz3d-exchange-hint {
+  font-size: 12.5px;
+  color: #e6dfd0;
+}
+
+.rz3d-exchange-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.rz3d-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #f4eddb;
+  background: rgba(23, 60, 54, 0.9);
+  border: 1px solid rgba(214, 186, 126, 0.34);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rz3d-btn:hover:not(:disabled) {
+  border-color: #ebd29b;
+  background: rgba(31, 79, 71, 0.95);
+}
+
+.rz3d-btn:disabled {
+  opacity: 0.45;
+}
+
+.rz3d-btn-gold {
+  background: linear-gradient(135deg, #d6ba7e, #b3904f);
+  color: #0c2421;
+  font-weight: 700;
+  border-color: transparent;
+}
+
+.rz3d-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.07);
+  background: linear-gradient(135deg, #e2c78d, #be9b59);
+}
+
+/* 搓牌替换手牌快捷条 */
+.rz3d-debug-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(12, 36, 33, 0.9);
+  border: 1px solid rgba(214, 186, 126, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.rz3d-debug-strip-title {
+  font-size: 11.5px;
+  color: #d6ba7e;
+}
+
+.rz3d-debug-cards {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.rz3d-debug-chip {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(23, 60, 54, 0.95);
+  border: 1px solid rgba(214, 186, 126, 0.3);
+  color: #f4eddb;
+  cursor: pointer;
+}
+
+.rz3d-debug-chip:hover {
+  border-color: #f5dfab;
+  color: #f5dfab;
+}
+
+/* 右下角听牌徽章与总得分/AI 决策辅助停靠坞 */
+.rz3d-ting-slot {
+  position: fixed;
+  right: 22px;
+  bottom: 72px;
+  z-index: 28;
+}
+
+.rz3d-bottom-right-dock {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 27;
+}
+
+.rz3d-ledger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(16, 45, 42, 0.88);
+  border: 1px solid rgba(214, 186, 126, 0.32);
+  color: #d7e4de;
+  font-size: 12.5px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: border-color 0.18s ease;
+}
+
+.rz3d-ledger-pill:hover {
+  border-color: rgba(214, 186, 126, 0.65);
+}
+
+.rz3d-ledger-pill b {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: rgba(214, 186, 126, 0.22);
+  color: #f5dfab;
+}

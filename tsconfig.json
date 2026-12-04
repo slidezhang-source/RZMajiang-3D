@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "@engine/*": ["./node_modules/rzmajiang/Engine/*"],
+      "@agent/*": ["./node_modules/rzmajiang/Agent/*"],
+      "@rz-client/*": ["./node_modules/rzmajiang/Client/src/*"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}
