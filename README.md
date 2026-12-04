@@ -15,8 +15,30 @@ npm run dev      # 启动本地开发服务：http://localhost:5174/
 
 ```bash
 npm run build    # 执行 tsc --noEmit && vite build
-npm run preview  # 预览构建产物
+npm run preview  # 预览构建产物（0.0.0.0:5993）
 ```
+
+## 服务器一键部署（默认 `5993` 端口）
+
+在服务器上克隆仓库后，直接运行 `./deploy.sh` 即可自动完成依赖安装、贴图/语音同步、生产构建、后台守护启动以及 `/health` 健康检查：
+
+```bash
+git clone https://github.com/slidezhang-source/RZMajiang-3D.git
+cd RZMajiang-3D
+./deploy.sh          # 一键安装、构建并部署到 0.0.0.0:5993
+```
+
+常用运维命令（也可通过 `npm run server:*` 调用）：
+
+```bash
+./deploy.sh status   # 查看服务 PID、监听端口与构建版本
+./deploy.sh logs     # 实时查看日志（.runtime/logs/web.log）
+./deploy.sh restart  # 修改代码后重新构建并重启
+./deploy.sh update   # 拉取最新代码 + 更新上游 RZMajiang 引擎依赖并重启
+./deploy.sh stop     # 停止后台服务
+```
+
+如需自定义端口或接入本机 `8787` DeepSeek Agent 服务，可在项目根目录创建 `.env.local`（如 `MAHJONG_3D_PORT=5993`）。
 
 升级上游规则引擎与 AI 算法：
 

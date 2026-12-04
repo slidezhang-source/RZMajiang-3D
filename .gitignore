@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.runtime/
 .snapshots/
 public/tiles/
 public/audio/

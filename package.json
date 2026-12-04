@@ -9,7 +9,13 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview --host 0.0.0.0 --port 5993 --strictPort",
+    "server:deploy": "bash ./deploy.sh deploy",
+    "server:start": "bash ./deploy.sh start",
+    "server:stop": "bash ./deploy.sh stop",
+    "server:restart": "bash ./deploy.sh restart",
+    "server:status": "bash ./deploy.sh status",
+    "server:logs": "bash ./deploy.sh logs"
   },
   "dependencies": {
     "json5": "^2.2.3",
