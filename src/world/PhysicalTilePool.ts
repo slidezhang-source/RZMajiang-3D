@@ -231,6 +231,23 @@ export class PhysicalTilePool {
     return this.entities[uid]?.descriptor ?? null;
   }
 
+  private topView = false;
+
+  setTopView(enabled: boolean): void {
+    if (this.topView === enabled) return;
+    this.topView = enabled;
+    // 自家手牌在 tick 中实时更新，对手手牌在切换视角时更新。
+    for (const ent of this.entities) {
+      const desc = ent.descriptor;
+      if (desc?.zone !== 'hand' || desc.side === 0 || desc.subIndex === 1) continue;
+      const target = computeTileTarget(desc, {
+        topView: enabled, tileSize: 'standard', isHovered: false, isTouchSelected: false, elapsed: 0,
+      });
+      ent.targetPos.copy(target.position);
+      ent.targetQuat.copy(target.quaternion);
+    }
+  }
+
   private shuffleFrame: ((elapsed: number) => void) | null = null;
 
   shuffle(wall: PhysicalTileDescriptor[], start: number, mix: boolean, done: () => void): void {
@@ -346,6 +363,7 @@ export class PhysicalTilePool {
       const target = computeTileTarget(desc, {
         isHovered: isSelfHand && opts.hoveredHandIndex === handIdx,
         isTouchSelected: isSelfHand && opts.touchSelectedHandIndex === handIdx,
+        topView: this.topView,
         tileSize: opts.tileSize,
         elapsed: opts.elapsed,
       });
@@ -484,6 +502,7 @@ export class PhysicalTilePool {
         const t = computeTileTarget(desc, {
           isHovered: hoverState.hoveredHandIndex === handIdx,
           isTouchSelected: hoverState.touchSelectedHandIndex === handIdx,
+          topView: this.topView,
           tileSize: hoverState.tileSize,
           elapsed,
         });

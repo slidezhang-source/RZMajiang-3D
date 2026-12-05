@@ -313,6 +313,7 @@ export class MahjongWorld {
 
   setCameraMode(mode: CameraViewMode): void {
     this.cameraMode = mode;
+    this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
     this.controls.enabled = mode === 'free';
     if (mode === 'free') {

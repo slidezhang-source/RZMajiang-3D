@@ -22,6 +22,7 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 export function computeTileTarget(
   desc: PhysicalTileDescriptor,
   opts: {
+    topView?: boolean;
     isHovered: boolean;
     isTouchSelected: boolean;
     tileSize: TileSizeMode;
@@ -91,9 +92,12 @@ export function computeTileTarget(
           offsetZ += 0.08;
         }
 
-        localPos.set(x, (TILE_H * handScale) / 2 + 0.035 + liftY, baseZ + offsetZ);
-        // 微倾面向玩家第一人称摄像机
-        _euler.set(-0.27, 0, 0);
+        const height = opts.topView ? TILE_D * handScale / 2 : TILE_H * handScale / 2 + 0.035;
+        localPos.set(x, height + liftY, baseZ + offsetZ);
+        _euler.set(opts.topView ? -Math.PI / 2 : -0.27, 0, 0);
+      } else if (opts.topView) {
+        localPos.set(x, TILE_D / 2, baseZ);
+        _euler.set(Math.PI / 2, 0, 0);
       } else {
         // 对手暗手牌：直立，翡翠竹纹牌背朝向牌桌中心（玩家只见牌背）
         localPos.set(x, TILE_H / 2, baseZ);
