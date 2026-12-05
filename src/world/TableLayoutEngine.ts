@@ -58,11 +58,9 @@ export function computeTileTarget(
 
       const step = (TILE_W + gap) * handScale;
       const drawnExtra = desc.hasDrawnGap ? 0.24 * handScale : 0;
-      // 判断整手牌是否含右侧摸牌缝隙（若当前牌即末张摸牌，整排总宽微调居中）
-      const totalWidth = (desc.groupTotal - 1) * step;
-      // 给右侧副露预留一点左移余量
-      const leftBias = desc.groupTotal < 13 ? -((13 - desc.groupTotal) * 0.26) : 0;
-      const x = leftBias - totalWidth / 2 + desc.slotIndex * step + drawnExtra;
+      // 以 13 张手牌的中心槽为原点。摸牌占右侧新槽，碰杠腾出的空间留给副露。
+      const centerSlot = 6;
+      const x = (desc.slotIndex - centerSlot) * step + drawnExtra;
       const baseZ = isSelf ? 5.18 : 4.98;
 
       if (desc.subIndex === 1) {
