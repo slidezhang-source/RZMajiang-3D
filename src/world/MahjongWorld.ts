@@ -1,3 +1,5 @@
+import { ActionEffect } from './ActionEffect';
+import type { GameEffect } from '@rz-client/state/gameReducer';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Card } from '@engine/types/card';
@@ -364,6 +366,20 @@ export class MahjongWorld {
     this.camera.setViewOffset(w, h, 0, (bottom - top - centerY * zoom * h) / 2, w, h);
   }
 
+  private actionEffect: ActionEffect | null = null;
+
+  showAction(effect: GameEffect, side: TableSide, label: string, duration: number) {
+    this.clearAction();
+    this.actionEffect = new ActionEffect(effect, side, label, duration, this.tilePool.factory,
+      () => this.audio.playTileClack(effect.kind === 'gang' ? 0.78 : 1.12));
+    this.scene.add(this.actionEffect.root);
+  }
+
+  clearAction() {
+    this.actionEffect?.dispose();
+    this.actionEffect = null;
+  }
+
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
     this.tableEnv.updateConsole({
       wallRemaining: wall.length, activeSide: null, dealerSide: null,
@@ -428,10 +444,12 @@ export class MahjongWorld {
       this.controls.update();
     }
 
+    if (this.actionEffect && !this.actionEffect.tick(this.camera)) this.clearAction();
     this.renderer.render(this.scene, this.camera);
   };
 
   dispose(): void {
+    this.clearAction();
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('pointerdown', this.audio.unlock);
