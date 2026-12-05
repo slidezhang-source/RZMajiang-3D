@@ -141,8 +141,8 @@ export class MahjongWorld {
     coolRim.position.set(-7, 9, -6);
     this.scene.add(coolRim);
 
-    const handLamp = new THREE.PointLight(0xfff3d6, 2.4, 15);
-    handLamp.position.set(0, 3.6, 6.8);
+    const handLamp = new THREE.DirectionalLight(0xfff8ef, 0.32);
+    handLamp.position.set(0, 1, 6);
     this.scene.add(handLamp);
   }
 

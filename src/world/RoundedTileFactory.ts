@@ -16,8 +16,8 @@ export class RoundedTileFactory {
   readonly backMaterial: THREE.MeshStandardMaterial;
   readonly blankFrontMaterial: THREE.MeshStandardMaterial;
 
-  private readonly frontMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  private readonly dimmedFrontMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly frontMatCache = new Map<string, THREE.MeshLambertMaterial>();
+  private readonly dimmedFrontMatCache = new Map<string, THREE.MeshLambertMaterial>();
   private readonly materialArrayCache = new Map<string, THREE.Material[]>();
 
   constructor() {
@@ -32,7 +32,7 @@ export class RoundedTileFactory {
 
     this.sideMaterial = new THREE.MeshStandardMaterial({
       color: 0xf5efe0,
-      roughness: 0.24,
+      roughness: 0.56,
       metalness: 0.03,
     });
 
@@ -44,15 +44,15 @@ export class RoundedTileFactory {
 
     this.blankFrontMaterial = new THREE.MeshStandardMaterial({
       color: 0xf7f2e4,
-      roughness: 0.24,
+      roughness: 0.56,
       metalness: 0.03,
     });
 
     const backTexture = this.createBackCanvasTexture();
     this.backMaterial = new THREE.MeshStandardMaterial({
       map: backTexture,
-      roughness: 0.28,
-      metalness: 0.06,
+      roughness: 0.65,
+      metalness: 0,
     });
   }
 
@@ -147,7 +147,7 @@ export class RoundedTileFactory {
     if (hit) return hit;
 
     const side = dimmed ? this.dimmedSideMaterial : this.sideMaterial;
-    let front: THREE.MeshStandardMaterial;
+    let front: THREE.Material;
 
     if (!card) {
       front = dimmed ? this.dimmedSideMaterial : this.blankFrontMaterial;
@@ -155,11 +155,10 @@ export class RoundedTileFactory {
       let baseFront = this.frontMatCache.get(cardPart);
       if (!baseFront) {
         const tex = this.createFaceCanvasTexture(cardPart);
-        baseFront = new THREE.MeshStandardMaterial({
+        // 花色仅接受漫反射，避免俯视或转动镜头时高光盖住图案。
+        baseFront = new THREE.MeshLambertMaterial({
           map: tex,
           color: 0xffffff,
-          roughness: 0.22,
-          metalness: 0.03,
         });
         this.frontMatCache.set(cardPart, baseFront);
       }
@@ -171,7 +170,6 @@ export class RoundedTileFactory {
         if (!dimFront) {
           dimFront = baseFront.clone();
           dimFront.color.setHex(0x8e9994);
-          dimFront.roughness = 0.46;
           this.dimmedFrontMatCache.set(cardPart, dimFront);
         }
         front = dimFront;
