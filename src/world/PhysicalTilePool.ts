@@ -54,7 +54,7 @@ const HIGHLIGHT_COLORS: Record<Exclude<TileHighlightState, 'none'>, { hex: numbe
  */
 export class PhysicalTilePool {
   readonly group = new THREE.Group();
-  readonly factory = new RoundedTileFactory();
+  private readonly factory = new RoundedTileFactory();
   private readonly entities: TileEntity[] = [];
   private readonly latestPointer: THREE.Mesh;
   private readonly sealTextures: Record<'chong' | 'ze' | 'gold', THREE.CanvasTexture>;

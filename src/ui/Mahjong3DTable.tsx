@@ -1,5 +1,3 @@
-import { isTableAction } from '../world/ActionEffect';
-import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cardEq, cardKey, cardName, type Card } from '@engine/types/card';
 import { validateExchangeCards } from '@engine/config/exchange';
@@ -353,44 +351,6 @@ export default function Mahjong3DTable() {
     settlementVisuals.hasSettlement,
   ]);
 
-  const queued = state.gameEffects[0];
-  const action = queued ?? state.activeKong;
-  const lastKong = useRef<number | null>(null);
-  const actorSide = action
-    ? resolveTableSide(state.players.map(p => p.id), state.selfPlayerId, action.player)
-    : 0;
-  const name = (id: number) => id === state.selfPlayerId ? '你' : `玩家${'ABCD'[id]}`;
-  const source = action?.sourcePlayer;
-  const title = action?.kind === 'hu'
-    ? (source === undefined ? '自摸' : '点炮胡')
-    : action?.kind === 'gang'
-      ? (action.gangType === 'an' ? '暗杠' : action.gangType === 'bu' ? '补杠' : '明杠')
-      : '碰';
-  const label = action ? `${name(action.player)} · ${title}` +
-    (source === undefined ? '' : ` · ${name(source)}${action.kind === 'hu' ? '放炮' : '出牌'}`) : '';
-
-  useEffect(() => {
-    const world = worldRef.current;
-    if (!state.activeKong) lastKong.current = null;
-    if (!world) return;
-    if (shuffling || (queued && !isTableAction(queued.kind))) {
-      world.clearAction();
-      return;
-    }
-    if (!action || !isTableAction(action.kind)) return;
-    if (!queued && lastKong.current === action.id) return;
-    if (!queued) lastKong.current = action.id;
-    const duration = GAME_EFFECT_CONFIG[action.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
-    world.showAction(action, actorSide, label, duration);
-    // 杠由 activeKong 驱动，碰和胡需要推进引擎的特效队列。
-    if (!queued) return;
-    const timer = window.setTimeout(() => dismissGameEffect(queued.id), duration);
-    return () => {
-      window.clearTimeout(timer);
-      world.clearAction();
-    };
-  }, [action, queued, actorSide, label, dismissGameEffect, shuffling, isIdle]);
-
   // 累计本人总得分
   const cumulativeSelfScore = useMemo(
     () => scoreLedger.games.reduce((total, game) => total + game.scores[state.selfPlayerId], 0),
@@ -476,10 +436,9 @@ export default function Mahjong3DTable() {
         <div ref={canvasHostRef} className="rz3d-canvas-host" />
 
         {/* 18 种国风仪式演出层（碰/杠/编钟报听/冲锋鸡/责任鸡/四君子胡牌/大牌黑场/翻鸡/飘分） */}
-        {isTableAction(action?.kind) && <span role="status" aria-label={label} />}
-        {queued && !isTableAction(queued.kind) && (
+        {(state.gameEffects[0] || state.activeKong) && (
           <GameEffectLayer
-            activeKong={queued.kind === 'gang_shang_pao' || queued.kind === 'qiang_gang' ? state.activeKong : null}
+            activeKong={state.activeKong}
             effect={state.gameEffects[0]}
             selfPlayerId={state.selfPlayerId}
             onComplete={dismissGameEffect}
