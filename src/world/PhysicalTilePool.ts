@@ -296,7 +296,7 @@ export class PhysicalTilePool {
               : desc.zone === 'exchange_out'
               ? 0.38
               : 0.30;
-          ent.arcHeight = Math.min(1.35, 0.35 + horizDist * 0.14);
+          ent.arcHeight = Math.min(2, 0.8 + horizDist * 0.15);
 
           if (desc.zone === 'pending_discard' || desc.zone === 'river' || desc.zone === 'meld_peng') {
             this.audio.playTileClack(desc.zone === 'meld_peng' ? 1.25 : 1.0);
@@ -398,7 +398,7 @@ export class PhysicalTilePool {
       if (ent.flightElapsed < 1) {
         ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
         const p = ent.flightElapsed;
-        const ease = 1 - Math.pow(1 - p, 3);
+        const ease = p * p * (3 - 2 * p);
         ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
         ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
       } else {

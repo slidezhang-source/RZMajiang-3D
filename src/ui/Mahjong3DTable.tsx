@@ -82,6 +82,7 @@ export default function Mahjong3DTable() {
   // 牌桌实录人声播报（万/条/筒 + 吃/碰/杠/胡/报听）
   useTableVoice(state.logEntries, 'local');
 
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
   const [tileSize, setTileSize] = useState<TileSizeMode>(() => {
     try {
@@ -471,13 +472,24 @@ export default function Mahjong3DTable() {
                   className={`rz3d-cam-btn ${cameraMode === mode ? 'is-active' : ''}`}
                   onClick={() => setCameraMode(mode)}
                 >
-                  {label}
+                  {label.slice(0, 2)}<span className="rz3d-view-suffix">{label.slice(2)}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具">
+          <div className="rz3d-tools-toggle">
+            <TableTool aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+              {toolsOpen ? '收起' : '工具'}
+            </TableTool>
+          </div>
+          <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具"
+            data-open={toolsOpen || openPopup === 'snapshot' || openPopup === 'log'}
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest('button')) setToolsOpen(false);
+            }}
+            onChange={() => setToolsOpen(false)}
+          >
             <TableTool
               type="button"
               disabled={!interaction.canDebugSwap}
@@ -595,7 +607,6 @@ export default function Mahjong3DTable() {
               className="rz3d-view-settlement-btn"
               onClick={() => togglePopup('settlement')}
             >
-              <span>本局已结束（可切换「自由观赏」360°复盘牌面）</span>
               查看结算
             </button>
           )}

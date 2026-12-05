@@ -165,6 +165,7 @@ export class MahjongWorld {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
+    this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -330,17 +331,36 @@ export class MahjongWorld {
     const preset = CAMERA_PRESETS[this.cameraMode];
     this.desiredCamPos.copy(preset.pos);
     this.desiredTarget.copy(preset.target);
+    if (this.cameraMode === "play" && this.fanJiCameraActive) {
+      this.desiredTarget.set(0, 0.35, 0.25);
+    }
 
-    if (this.cameraMode === 'play') {
-      if (this.fanJiCameraActive) {
-        // 结算翻鸡过场时轻微推近桌面中心，聚焦 3D 翻牌
-        this.desiredCamPos.set(0, 7.6, 8.2);
-        this.desiredTarget.set(0, 0.35, 0.25);
-      } else if (this.tileSize === 'large') {
-        this.desiredCamPos.set(0, 8.65, 9.85);
-        this.desiredTarget.set(0, -0.36, 1.38);
+    this.camera.zoom = 1;
+    this.camera.clearViewOffset();
+    if (this.cameraMode === 'free') return;
+
+    // 投影牌桌边界，给上下 HUD 留白，再把可见范围居中。
+    const view = this.camera.clone();
+    view.position.copy(this.desiredCamPos);
+    view.lookAt(this.desiredTarget);
+    view.updateMatrixWorld();
+    const bounds = new THREE.Box3();
+    for (const x of [-5.65, 5.65]) {
+      for (const z of [-5.65, 5.65]) {
+        for (const y of [0, 0.9]) {
+          bounds.expandByPoint(new THREE.Vector3(x, y, z).project(view));
+        }
       }
     }
+    const h = this.container.clientHeight || window.innerHeight;
+    const w = h * view.aspect;
+    const top = Math.min(100, h * 0.23);
+    const bottom = Math.min(60, h * 0.14);
+    const size = bounds.getSize(new THREE.Vector3());
+    const zoom = Math.min(1.96 / size.x, 2 * (h - top - bottom) / h / size.y);
+    this.camera.zoom = zoom;
+    const centerY = (bounds.min.y + bounds.max.y) / 2;
+    this.camera.setViewOffset(w, h, 0, (bottom - top - centerY * zoom * h) / 2, w, h);
   }
 
   /** 由 React 状态层推送全桌同步快照 */

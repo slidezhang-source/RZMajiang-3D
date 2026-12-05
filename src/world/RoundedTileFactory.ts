@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Card } from '@engine/types/card';
 
-export const TILE_W = 0.60;
-export const TILE_H = 0.80;
-export const TILE_D = 0.38;
+export const TILE_W = 0.48;
+export const TILE_H = 0.64;
+export const TILE_D = 0.304;
 
 /**
  * 圆角麻将牌几何体与「黔中牌室」温润象牙白 / 竹纹翡翠背 PBR 材质工厂
@@ -116,7 +116,14 @@ export class RoundedTileFactory {
     tex.anisotropy = 8;
 
     const img = new Image();
-    img.src = `./tiles/mahjong_tiles/${key}.png`;
+    // 在贴图解码前或加载失败时仍能辨认牌值。
+    const suit = key.endsWith('wan') ? '萬' : key.endsWith('tong') ? '筒' : '条';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 104px serif';
+    ctx.fillStyle = '#183663';
+    ctx.fillText('一二三四五六七八九'[Number(key[0]) - 1], 128, 145);
+    ctx.fillStyle = suit === '萬' ? '#a32122' : '#176039';
+    ctx.fillText(suit, 128, 265);
     img.onload = () => {
       drawIvoryBase();
       // 留出圆角边距，避免花色图案拉伸到倒角侧面
@@ -124,6 +131,12 @@ export class RoundedTileFactory {
       tex.needsUpdate = true;
     };
 
+    const base = `${import.meta.env.BASE_URL}tiles/mahjong_tiles/${key}`;
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = base + '.svg';
+    };
+    img.src = base + '.png';
     return tex;
   }
 
