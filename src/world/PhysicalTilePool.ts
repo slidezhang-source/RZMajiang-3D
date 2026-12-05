@@ -9,6 +9,9 @@ import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory
 import { computeTileTarget } from './TableLayoutEngine';
 import type { SpatialAudioManager } from './AudioManager';
 
+const DISCARD_DURATION = 0.24;
+const INSERT_PAUSE = 0.18;
+
 interface TileEntity {
   uid: number;
   root: THREE.Group;
@@ -27,7 +30,7 @@ interface TileEntity {
   targetPos: THREE.Vector3;
   targetQuat: THREE.Quaternion;
   targetScale: THREE.Vector3;
-  insertion: boolean;
+  insertion: 'draw' | 'reorder' | null;
   flightElapsed: number;
   flightDuration: number;
   arcHeight: number;
@@ -206,7 +209,7 @@ export class PhysicalTilePool {
       targetPos: new THREE.Vector3(),
       targetQuat: new THREE.Quaternion(),
       targetScale: new THREE.Vector3(1, 1, 1),
-      insertion: false,
+      insertion: null,
       flightElapsed: 1,
       flightDuration: 0.28,
       arcHeight: 0,
@@ -243,7 +246,7 @@ export class PhysicalTilePool {
       ent.root.visible = true;
       ent.descriptor = null;
       ent.initialized = false;
-      ent.insertion = false;
+      ent.insertion = null;
       for (const child of ent.root.children) child.visible = child === ent.tileMesh;
       return { ent, target, from, rotation, size, desc };
     });
@@ -322,7 +325,7 @@ export class PhysicalTilePool {
       const desc = activeByUid.get(ent.uid);
       if (!desc || !desc.visible) {
         ent.root.visible = false;
-        ent.insertion = false;
+        ent.insertion = null;
         ent.initialized = false;
         ent.descriptor = null;
         continue;
@@ -370,12 +373,15 @@ export class PhysicalTilePool {
           ((prevZone === 'hand' && wasDrawn && !desc.hasDrawnGap) ||
             (prevZone === 'wall' && desc.hasDrawnGap));
         if (inserting) {
-          ent.insertion = true;
+          ent.insertion = prevZone === 'hand' ? 'reorder' : 'draw';
           ent.startPos.copy(ent.root.position);
-          ent.flightElapsed = 0;
           ent.flightDuration = 0.56;
+          // 负进度期间停在原位，等弃牌落定并短暂停顿后再抬牌。
+          ent.flightElapsed = ent.insertion === 'reorder'
+            ? -(DISCARD_DURATION + INSERT_PAUSE) / ent.flightDuration
+            : 0;
         } else if (zoneChanged || (ent.insertion && desc.subIndex === 1)) {
-          ent.insertion = false;
+          ent.insertion = null;
           ent.flightElapsed = 1;
         }
 
@@ -384,7 +390,7 @@ export class PhysicalTilePool {
           ent.flightElapsed = 0;
           ent.flightDuration =
             desc.zone === 'pending_discard' || desc.zone === 'river'
-              ? 0.24
+              ? DISCARD_DURATION
               : desc.zone === 'exchange_out'
               ? 0.38
               : 0.30;
@@ -463,6 +469,9 @@ export class PhysicalTilePool {
   ): void {
     if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
+    const holdHand = this.entities.some((ent) =>
+      ent.insertion === 'reorder' && ent.flightElapsed + dt / ent.flightDuration < 0.25,
+    );
     let pointerPlaced = false;
 
     for (const ent of this.entities) {
@@ -500,14 +509,17 @@ export class PhysicalTilePool {
           ent.root.position.lerpVectors(ent.startPos, ent.targetPos, travel);
           ent.root.position.y = ent.startPos.y + (height - ent.startPos.y) * lift
             + (ent.targetPos.y - height) * drop;
-          if (p === 1) ent.insertion = false;
+          if (p === 1) ent.insertion = null;
         } else {
           const ease = p * p * (3 - 2 * p);
           ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
           ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
         }
       } else {
-        ent.root.position.lerp(ent.targetPos, smooth);
+        // 摸牌抬离牌列后，邻牌才开始让位。
+        if (!(holdHand && desc.zone === 'hand' && desc.side === 0)) {
+          ent.root.position.lerp(ent.targetPos, smooth);
+        }
       }
 
       ent.root.quaternion.slerp(ent.targetQuat, smooth);
