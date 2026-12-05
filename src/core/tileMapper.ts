@@ -422,6 +422,7 @@ export class TileIdentityTracker {
           slotIndex: dIdx,
           subIndex: 0,
           groupTotal: player.discards.length,
+          baoTingRiverIndex: baoTingRiverIndexByPlayer.get(player.id),
           isBaoTingDeclaration: isBaoTingDecl,
           isLatestDiscard: isLatest,
           highlight: resolveHighlight(card, player.id, 'revealed', false, true),
@@ -507,8 +508,24 @@ export class TileIdentityTracker {
       if (!prevBySig.has(sig)) prevBySig.set(sig, p.uid);
     }
 
+    // 出牌后按原先的顺序匹配同名牌，让保留的摸牌沿用原实体。
+    const hand = prevList.filter((p) => p.zone === 'hand' && p.side === 0);
+    const nextHand = drafts.filter((d) => d.zone === 'hand' && d.side === 0);
+    if (hand.some((p) => p.hasDrawnGap) && nextHand.length === hand.length - 1 &&
+        nextHand.every((d) => !d.hasDrawnGap && d.subIndex === 0)) {
+      hand.sort((a, b) => a.slotIndex - b.slotIndex);
+      for (const draft of nextHand) {
+        const match = hand.find((p) => !usedUids.has(p.uid) && p.card && draft.card &&
+          cardEq(p.card, draft.card));
+        if (!match) continue;
+        usedUids.add(match.uid);
+        assigned[drafts.indexOf(draft)] = { ...draft, uid: match.uid };
+      }
+    }
+
     // Pass 1: 完全同槽位/同签名精确命中（保持静止牌 100% 稳定）
     drafts.forEach((draft, idx) => {
+      if (assigned[idx]) return;
       const exactUid = prevBySig.get(draft.matchSig);
       if (exactUid !== undefined && !usedUids.has(exactUid)) {
         usedUids.add(exactUid);

@@ -148,15 +148,19 @@ export function computeTileTarget(
       const perRow = 6;
       const row = Math.floor(desc.slotIndex / perRow);
       const col = desc.slotIndex % perRow;
-      // 四家按同一方向错开，角落只属于一家。方形格兼容横置宣言牌。
+      // 四家按同一方向错开，角落只属于一家。横置宣言牌按实际宽度占位。
       const inner = 1.28;
       const outer = 3.54;
       const rows = Math.ceil(desc.groupTotal / perRow);
-      const step = Math.min(TILE_H + gap, (outer - inner) / rows);
-      const size = step / (TILE_H + gap);
+      const size = Math.min(1, (outer - inner) / (rows * TILE_H));
       scale.setScalar(size);
-      const x = Math.max(-inner, -perRow * step / 2) + (col + 0.5) * step;
-      const z = inner + (row + 0.5) * step;
+      const declaration = desc.baoTingRiverIndex ?? -1;
+      const followsDeclaration = declaration >= row * perRow && declaration < desc.slotIndex;
+      const extra = followsDeclaration ? TILE_H - TILE_W : 0;
+      const width = desc.isBaoTingDeclaration ? TILE_H : TILE_W;
+      const start = Math.max(-inner, -perRow * TILE_W * size / 2);
+      const x = start + (col * TILE_W + extra + width / 2) * size;
+      const z = inner + (row + 0.5) * TILE_H * size;
       localPos.set(x, TILE_D * size / 2, z);
 
       if (desc.isBaoTingDeclaration) {

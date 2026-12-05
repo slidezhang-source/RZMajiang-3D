@@ -27,6 +27,7 @@ interface TileEntity {
   targetPos: THREE.Vector3;
   targetQuat: THREE.Quaternion;
   targetScale: THREE.Vector3;
+  insertion: boolean;
   flightElapsed: number;
   flightDuration: number;
   arcHeight: number;
@@ -205,6 +206,7 @@ export class PhysicalTilePool {
       targetPos: new THREE.Vector3(),
       targetQuat: new THREE.Quaternion(),
       targetScale: new THREE.Vector3(1, 1, 1),
+      insertion: false,
       flightElapsed: 1,
       flightDuration: 0.28,
       arcHeight: 0,
@@ -245,11 +247,13 @@ export class PhysicalTilePool {
       const desc = activeByUid.get(ent.uid);
       if (!desc || !desc.visible) {
         ent.root.visible = false;
+        ent.insertion = false;
         ent.initialized = false;
         ent.descriptor = null;
         continue;
       }
 
+      const wasDrawn = ent.descriptor?.hasDrawnGap;
       const prevZone = ent.descriptor?.zone ?? null;
       ent.descriptor = desc;
       ent.root.visible = true;
@@ -287,7 +291,20 @@ export class PhysicalTilePool {
         );
         const zoneChanged = prevZone !== null && prevZone !== desc.zone;
 
-        if (zoneChanged && horizDist > 0.55) {
+        const inserting = isSelfHand && desc.subIndex === 0 &&
+          ((prevZone === 'hand' && wasDrawn && !desc.hasDrawnGap) ||
+            (prevZone === 'wall' && desc.hasDrawnGap));
+        if (inserting) {
+          ent.insertion = true;
+          ent.startPos.copy(ent.root.position);
+          ent.flightElapsed = 0;
+          ent.flightDuration = 0.56;
+        } else if (zoneChanged || (ent.insertion && desc.subIndex === 1)) {
+          ent.insertion = false;
+          ent.flightElapsed = 1;
+        }
+
+        if (!inserting && zoneChanged && horizDist > 0.55) {
           ent.startPos.copy(ent.root.position);
           ent.flightElapsed = 0;
           ent.flightDuration =
@@ -398,9 +415,21 @@ export class PhysicalTilePool {
       if (ent.flightElapsed < 1) {
         ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
         const p = ent.flightElapsed;
-        const ease = p * p * (3 - 2 * p);
-        ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
-        ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
+        if (ent.insertion) {
+          // 原地抬高越过邻牌，水平移到槽位正上方，再垂直落下。
+          const lift = THREE.MathUtils.smoothstep(p, 0, 0.25);
+          const travel = THREE.MathUtils.smoothstep(p, 0.25, 0.75);
+          const drop = THREE.MathUtils.smoothstep(p, 0.75, 1);
+          const height = Math.max(ent.startPos.y, TILE_H * 2.25);
+          ent.root.position.lerpVectors(ent.startPos, ent.targetPos, travel);
+          ent.root.position.y = ent.startPos.y + (height - ent.startPos.y) * lift
+            + (ent.targetPos.y - height) * drop;
+          if (p === 1) ent.insertion = false;
+        } else {
+          const ease = p * p * (3 - 2 * p);
+          ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
+          ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
+        }
       } else {
         ent.root.position.lerp(ent.targetPos, smooth);
       }

@@ -64,6 +64,7 @@ export interface PhysicalTileDescriptor {
   isExchangeSelected?: boolean;
   isExchangeIncoming?: boolean;
   /** 报听宣言打出的第一张牌（在牌河中横置 90 度展示） */
+  baoTingRiverIndex?: number;
   isBaoTingDeclaration?: boolean;
   /** 最新落河弃牌（上方悬浮跳动金标） */
   isLatestDiscard?: boolean;
