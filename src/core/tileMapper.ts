@@ -465,6 +465,16 @@ export class TileIdentityTracker {
       0,
       Math.min(totalDeckSize, state.wallRemaining - (isShowingFanJi ? 1 : 0)),
     );
+    drafts.push(...this.wallDrafts(totalDeckSize, wallCount, interaction.seaActive));
+    return this.assignUids(drafts);
+  }
+
+  fullWall(count: number): PhysicalTileDescriptor[] {
+    return this.assignUids(this.wallDrafts(count, count, false));
+  }
+
+  private wallDrafts(totalDeckSize: number, wallCount: number, seaActive: boolean) {
+    const drafts: LogicalTileDraft[] = [];
     const stacksPerSide = Math.ceil(totalDeckSize / 8); // 108张->14墩/边，72张->9墩/边
 
     let remainingToPlace = wallCount;
@@ -485,7 +495,7 @@ export class TileIdentityTracker {
             subIndex: layer,
             groupTotal: stacksPerSide,
             highlight:
-              interaction.seaActive && remainingToPlace <= 4 ? 'recommended' : 'none',
+              seaActive && remainingToPlace <= 4 ? 'recommended' : 'none',
           });
           void wallSerial;
           remainingToPlace -= 1;
@@ -493,7 +503,7 @@ export class TileIdentityTracker {
       }
     }
 
-    return this.assignUids(drafts);
+    return drafts;
   }
 
   private assignUids(drafts: LogicalTileDraft[]): PhysicalTileDescriptor[] {

@@ -228,6 +228,81 @@ export class PhysicalTilePool {
     return this.entities[uid]?.descriptor ?? null;
   }
 
+  private shuffleFrame: ((elapsed: number) => void) | null = null;
+
+  shuffle(wall: PhysicalTileDescriptor[], start: number, mix: boolean, done: () => void): void {
+    const options = { isHovered: false, isTouchSelected: false, tileSize: 'standard' as const, elapsed: start };
+    const active = new Set(wall.map((desc) => desc.uid));
+    for (const ent of this.entities) if (!active.has(ent.uid)) ent.root.visible = false;
+    const tiles = wall.map((desc) => {
+      const ent = this.entities[desc.uid];
+      const target = computeTileTarget(desc, options);
+      const from = ent.root.visible ? ent.root.position.clone() : target.position.clone();
+      const rotation = ent.root.visible ? ent.root.quaternion.clone() : target.quaternion.clone();
+      const size = ent.root.visible ? ent.root.scale.x : 0;
+      ent.root.visible = true;
+      ent.descriptor = null;
+      ent.initialized = false;
+      ent.insertion = false;
+      for (const child of ent.root.children) child.visible = child === ent.tileMesh;
+      return { ent, target, from, rotation, size, desc };
+    });
+    this.latestPointer.visible = false;
+
+    // 按方位就近收牌，四圈交替转动，再按终点方位就近码墙。
+    const angle = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
+    tiles.sort((a, b) => angle(a.from) - angle(b.from));
+    const lanes = (wall.length === 72 ? [18, 24, 30] : [18, 24, 30, 36])
+      .flatMap((count, ring) => Array.from({ length: count }, (_, i) => ({
+        radius: 2.18 + ring * 0.85,
+        angle: 2 * Math.PI * (i + 0.25 * ring) / count - Math.PI,
+        turn: mix ? (ring % 2 ? -1 : 1) * (2.4 - ring * 0.28) : 0,
+      }))).sort((a, b) => a.angle - b.angle);
+    const paths = tiles.map((tile, i) => {
+      const lane = lanes[i];
+      const end = lane.angle + lane.turn;
+      return { tile, lane, end: Math.atan2(Math.sin(end), Math.cos(end)) };
+    }).sort((a, b) => a.end - b.end);
+    const destinations = [...tiles].sort((a, b) => angle(a.target.position) - angle(b.target.position));
+    const smooth = THREE.MathUtils.smoothstep;
+    const pose = new THREE.Euler(Math.PI / 2, 0, 0, 'YXZ');
+    const flat = new THREE.Quaternion();
+    const point = new THREE.Vector3();
+    const stackStart = mix ? 1.95 : 0.8;
+    let lastBeat = -1;
+
+    this.shuffleFrame = (elapsed) => {
+      const t = elapsed - start;
+      const beat = Math.floor(t / 0.19);
+      if (beat !== lastBeat && t < stackStart + 0.8) {
+        this.audio.playTileClack(0.86 + (beat % 4) * 0.08);
+        lastBeat = beat;
+      }
+      const spin = mix ? smooth(t, 0.75, stackStart) : 0;
+      paths.forEach(({ tile, lane }, i) => {
+        const { root } = tile.ent;
+        const { target, desc } = destinations[i];
+        const gather = smooth(t - 0.08 * (i % 3), 0, 0.59);
+        const stack = smooth(t - stackStart - desc.slotIndex * 0.014 - desc.subIndex * 0.13, 0, 0.55);
+        const theta = lane.angle + lane.turn * spin;
+        point.set(Math.sin(theta) * lane.radius, TILE_D / 2, Math.cos(theta) * lane.radius);
+        pose.y = theta + 0.09 * Math.sin(i * 7 + spin * 6);
+        flat.setFromEuler(pose);
+        root.position.lerpVectors(tile.from, point, gather).lerp(target.position, stack);
+        root.position.y += Math.sin(Math.PI * gather) * (0.5 + lane.radius * 0.16)
+          + Math.sin(Math.PI * stack) * (0.45 + desc.subIndex * 0.48);
+        root.quaternion.slerpQuaternions(tile.rotation, flat, gather).slerp(target.quaternion, stack);
+        root.scale.setScalar(THREE.MathUtils.lerp(tile.size, 1, gather));
+      });
+      if (t >= stackStart + 1) {
+        this.shuffleFrame = null;
+        // 所有牌背相同，在完整牌墙上恢复引擎的槽位 UID。
+        this.syncDescriptors(wall, { ...options, hoveredHandIndex: null, touchSelectedHandIndex: null });
+        done();
+      }
+    };
+  }
+
   /** 同步新一帧逻辑牌描述子列表 */
   syncDescriptors(
     descriptors: PhysicalTileDescriptor[],
@@ -386,6 +461,7 @@ export class PhysicalTilePool {
       tileSize: TileSizeMode;
     },
   ): void {
+    if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
     let pointerPlaced = false;
 

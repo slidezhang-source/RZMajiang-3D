@@ -82,6 +82,7 @@ export default function Mahjong3DTable() {
   // 牌桌实录人声播报（万/条/筒 + 吃/碰/杠/胡/报听）
   useTableVoice(state.logEntries, 'local');
 
+  const [shuffling, setShuffling] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
   const [tileSize, setTileSize] = useState<TileSizeMode>(() => {
@@ -232,6 +233,7 @@ export default function Mahjong3DTable() {
 
   useEffect(() => {
     if (isIdle) {
+      setShuffling(false);
       if (worldRef.current) {
         worldRef.current.dispose();
         worldRef.current = null;
@@ -268,7 +270,7 @@ export default function Mahjong3DTable() {
   // 将派生状态同步推送至 3D 物理牌池与中央罗盘
   const descriptors = useMemo(
     () =>
-      trackerRef.current.buildDescriptors({
+      shuffling ? [] : trackerRef.current.buildDescriptors({
         state,
         interaction,
         ting,
@@ -279,6 +281,7 @@ export default function Mahjong3DTable() {
         debugSwapEnabled,
       }),
     [
+      shuffling,
       state,
       interaction,
       ting,
@@ -291,6 +294,7 @@ export default function Mahjong3DTable() {
   );
 
   useEffect(() => {
+    if (shuffling) return;
     const world = worldRef.current;
     if (!world || state.phase === 'idle') return;
 
@@ -339,6 +343,7 @@ export default function Mahjong3DTable() {
     state.wallRemaining,
     state.exchange,
     state.exchangeAnimation,
+    shuffling,
     state.settlement,
     state.gameEffects,
     interaction.turnPrompt,
@@ -426,7 +431,7 @@ export default function Mahjong3DTable() {
 
   return (
     <TableSeats.Provider value={activeIds}>
-      <div className="rz3d-stage" data-game-table="true">
+      <div className="rz3d-stage" data-game-table="true" data-shuffling={shuffling}>
         {/* Three.js 3D 牌桌世界容器 */}
         <div ref={canvasHostRef} className="rz3d-canvas-host" />
 
@@ -799,7 +804,17 @@ export default function Mahjong3DTable() {
               selfPlayerId={state.selfPlayerId}
               specialChicken={state.specialChicken}
               onNewGame={() => {
-                void rematchLocalGame();
+                const world = worldRef.current;
+                if (!world || shuffling) return;
+                closePopup();
+                setShuffling(true);
+                setCameraMode('play');
+                const count = (state.gameRules?.allowedSuits.length ?? 3) * 36;
+                const wall = trackerRef.current.fullWall(count);
+                world.shuffle(wall, !noShuffleEnabled, () => {
+                  setShuffling(false);
+                  void rematchLocalGame();
+                });
               }}
               onViewTable={closePopup}
             />

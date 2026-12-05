@@ -363,6 +363,14 @@ export class MahjongWorld {
     this.camera.setViewOffset(w, h, 0, (bottom - top - centerY * zoom * h) / 2, w, h);
   }
 
+  shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
+    this.tableEnv.updateConsole({
+      wallRemaining: wall.length, activeSide: null, dealerSide: null,
+      statusLabel: mix ? '洗牌中' : '码牌中', seaActive: false,
+    });
+    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), mix, done);
+  }
+
   /** 由 React 状态层推送全桌同步快照 */
   syncWorld(params: {
     descriptors: PhysicalTileDescriptor[];
