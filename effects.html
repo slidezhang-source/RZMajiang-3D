@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>特效预览 · 黔中牌室</title>
+  </head>
+  <body>
+    <main id="stage" aria-label="麻将特效预览"></main>
+    <header>
+      <h1><i></i>特效预览</h1>
+      <nav aria-label="风格">
+        <button data-style="A"><b>A</b>写实光影</button>
+        <button data-style="B"><b>B</b>水墨书法</button>
+        <button data-style="C"><b>C</b>水波折光</button>
+      </nav>
+    </header>
+    <footer>
+      <nav aria-label="动作">
+        <button data-action="碰">碰</button><button data-action="杠">杠</button
+        ><button data-action="胡">胡</button>
+      </nav>
+      <section>
+        <button id="play" aria-label="暂停"></button>
+        <button id="restart" aria-label="重播" title="重播">↺</button>
+        <input id="time" aria-label="播放进度" type="range" min="0" max="1000" value="0" />
+        <output></output>
+        <button id="loop" aria-pressed="true">循环</button>
+      </section>
+    </footer>
+    <script type="module" src="/src/preview/main.ts"></script>
+  </body>
+</html>
