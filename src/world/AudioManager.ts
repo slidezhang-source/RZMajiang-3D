@@ -86,6 +86,7 @@ export class SpatialAudioManager {
     motor.frequency.setValueAtTime(62, start + timing.liftStart);
     motorGain.gain.setValueAtTime(0, start);
     for (const [from, to] of [
+      [0, timing.plateRaiseEnd],
       [timing.plateLowerStart, timing.plateLowerEnd],
       [timing.plateCloseStart, timing.plateCloseEnd],
       [timing.liftStart - 0.15, timing.liftEnd],
@@ -103,7 +104,7 @@ export class SpatialAudioManager {
       }
     }
     lowpass.frequency.setValueAtTime(1500, start + timing.liftEnd);
-    for (const latch of [timing.plateLowerEnd, timing.plateCloseEnd, timing.liftEnd]) {
+    for (const latch of [timing.plateRaiseEnd, timing.plateLowerEnd, timing.plateCloseEnd, timing.liftEnd]) {
       soften(muffled.gain, latch, 0.43, 0.042);
     }
 

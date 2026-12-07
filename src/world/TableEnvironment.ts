@@ -297,10 +297,10 @@ export class TableEnvironment {
     this.group.add(this.machineDeck.group);
   }
 
-  moveMachine(plateDrop: number, wallRise: number, slotsOpen: boolean, vibration: number) {
+  moveMachine(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
     this.group.position.x = vibration;
     this.group.position.y = vibration * 0.45;
-    this.machineDeck?.update(plateDrop, wallRise, slotsOpen, vibration * 0.6);
+    this.machineDeck?.update(plateOffset, wallRise, slotsOpen, vibration * 0.6);
   }
 
   endMachineShuffle() {

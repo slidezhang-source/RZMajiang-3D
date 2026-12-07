@@ -273,6 +273,11 @@ export class PhysicalTilePool {
       ent: this.entities[desc.uid], target: computeTileTarget(desc, options),
     }));
     const blank = this.factory.getMaterials(null);
+    const sinkEnd = 0.79;
+    const longestDelay = Math.max(0, ...tiles.map((tile) => tile.delay));
+    const delayScale = longestDelay > 0
+      ? (timing.intakeEnd - timing.intakeStart - sinkEnd) / longestDelay
+      : 0;
     const smooth = THREE.MathUtils.smoothstep;
     const tilt = new THREE.Quaternion();
     let wallStaged = false;
@@ -286,18 +291,18 @@ export class PhysicalTilePool {
       if (!slotsOpen) {
         for (const tile of tiles) {
           const { root } = tile.ent;
-          const gather = smooth(t, 0, timing.gatherEnd);
-          const intake = t - timing.intakeStart - tile.delay;
+          const scatter = smooth(t, timing.plateRaiseEnd, timing.scatterEnd);
+          const intake = t - timing.intakeStart - tile.delay * delayScale;
           const slide = smooth(intake, 0, 0.48);
-          const sink = smooth(intake, 0.44, 0.79);
+          const sink = smooth(intake, 0.44, sinkEnd);
           root.visible = sink < 1;
-          root.position.lerpVectors(tile.from, tile.pos, gather);
-          root.position.y += Math.sin(gather * Math.PI) * 0.12;
+          root.position.lerpVectors(tile.from, tile.pos, scatter);
+          root.position.y += Math.sin(scatter * Math.PI) * 0.12;
           root.position.lerp(tile.lip, slide).lerp(tile.end, sink);
-          root.quaternion.slerpQuaternions(tile.rotation, tile.flat, gather);
+          root.quaternion.slerpQuaternions(tile.rotation, tile.flat, scatter);
           tilt.setFromAxisAngle(tile.slopeAxis, -Math.sin(sink * Math.PI * 0.8) * 0.66);
           root.quaternion.premultiply(tilt);
-          root.scale.setScalar(THREE.MathUtils.lerp(tile.scale, 1, gather));
+          root.scale.setScalar(THREE.MathUtils.lerp(tile.scale, 1, scatter));
         }
       } else {
         if (!wallStaged) {

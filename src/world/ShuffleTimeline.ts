@@ -1,18 +1,22 @@
-const plateLowerStart = 0.96;
-const plateLowerEnd = 1.46;
-const intakeStart = 1.42;
-const intakeEnd = 3.12;
-const plateCloseStart = 3.18;
-const plateCloseEnd = 3.67;
-
 export function shuffleTimeline(mix: boolean) {
-  const rumbleStart = 3.85;
-  const liftStart = mix ? 4.91 : rumbleStart;
+  const plateRaiseEnd = 0.32;
+  const intakeStart = 0.76;
+  const intakeEnd = 2.44;
+  const rumbleStart = 3.08;
+  const liftStart = mix ? 4.14 : rumbleStart;
   const liftEnd = liftStart + 0.87;
   return {
-    gatherEnd: 0.76,
-    plateLowerStart, plateLowerEnd, intakeStart, intakeEnd, plateCloseStart, plateCloseEnd,
-    rumbleStart, liftStart, liftEnd,
+    plateRaiseEnd,
+    scatterEnd: 0.98,
+    plateLowerStart: 0.70,
+    plateLowerEnd: 1.22,
+    intakeStart,
+    intakeEnd,
+    plateCloseStart: intakeEnd,
+    plateCloseEnd: 2.9,
+    rumbleStart,
+    liftStart,
+    liftEnd,
     end: liftEnd + 0.42,
   };
 }

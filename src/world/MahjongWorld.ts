@@ -10,7 +10,7 @@ import type {
   TileInteractionMeta,
   TileSizeMode,
 } from '../core/types';
-import { SIDE_ROTATIONS, TABLE_OUTER, TableEnvironment } from './TableEnvironment';
+import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
 import { WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W } from './RoundedTileFactory';
 import { shuffleTimeline } from './ShuffleTimeline';
@@ -45,7 +45,6 @@ const CAMERA_PRESETS: Record<CameraViewMode, { pos: THREE.Vector3; target: THREE
 export class MahjongWorld {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly machineCamera = new THREE.OrthographicCamera();
   private machineActive = false;
   private stopMachineSound?: () => void;
   private readonly renderer: THREE.WebGLRenderer;
@@ -100,9 +99,6 @@ export class MahjongWorld {
     this.camera = new THREE.PerspectiveCamera(41, w / h, 0.1, 80);
     this.camera.position.copy(this.desiredCamPos);
     this.camera.lookAt(this.desiredTarget);
-    this.machineCamera.position.set(0, 16, 11);
-    this.machineCamera.lookAt(0, 0, 0);
-    this.fitMachineCamera(w / h);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, h);
@@ -177,21 +173,10 @@ export class MahjongWorld {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
-    this.fitMachineCamera(w / h);
     this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
-
-  private fitMachineCamera(aspect: number): void {
-    const halfHeight = Math.max(6.05, (TABLE_OUTER / 2 + 0.42) / aspect);
-    const halfWidth = halfHeight * aspect;
-    this.machineCamera.left = -halfWidth;
-    this.machineCamera.right = halfWidth;
-    this.machineCamera.top = halfHeight;
-    this.machineCamera.bottom = -halfHeight;
-    this.machineCamera.updateProjectionMatrix();
-  }
 
   private updatePointerCoords(clientX: number, clientY: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -361,10 +346,11 @@ export class MahjongWorld {
   }
 
   setCameraMode(mode: CameraViewMode): void {
+    if (this.machineActive) return;
     this.cameraMode = mode;
     this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
-    this.controls.enabled = !this.machineActive && mode === 'free';
+    this.controls.enabled = mode === 'free';
     if (mode === 'free') {
       this.camera.position.copy(this.desiredCamPos);
       this.controls.target.copy(this.desiredTarget);
@@ -443,7 +429,10 @@ export class MahjongWorld {
       const settle = smooth(t, timing.liftEnd - 0.035, timing.liftEnd)
         * (1 - smooth(t, timing.liftEnd, timing.liftEnd + 0.2));
       const vibration = Math.sin(t * 79) * (0.014 * rumble + 0.004 * settle);
-      this.tableEnv.moveMachine(drop, rise, slotsOpen, vibration);
+      const raise = smooth(t, 0, timing.plateRaiseEnd);
+      const plateOffset = 0.35 * raise * (1 - smooth(t, timing.plateLowerStart, timing.plateLowerEnd))
+        - 0.68 * drop;
+      this.tableEnv.moveMachine(plateOffset, rise, slotsOpen, vibration);
     }, () => {
       this.tableEnv.endMachineShuffle();
       this.stopMachineSound?.();
@@ -493,6 +482,7 @@ export class MahjongWorld {
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
 
+    const holdCamera = this.machineActive;
     this.tableEnv.tick(elapsed);
     this.tilePool.tick(dt, elapsed, {
       hoveredHandIndex: this.hoveredHandIndex,
@@ -502,16 +492,18 @@ export class MahjongWorld {
       tileSize: this.tileSize,
     });
 
-    if (this.cameraMode !== 'free') {
-      const camLerp = 1 - Math.exp(-6.5 * Math.min(dt, 0.05));
-      this.camera.position.lerp(this.desiredCamPos, camLerp);
-      this.controls.target.lerp(this.desiredTarget, camLerp);
-      this.camera.lookAt(this.controls.target);
-    } else {
-      this.controls.update();
+    if (!holdCamera) {
+      if (this.cameraMode !== 'free') {
+        const camLerp = 1 - Math.exp(-6.5 * Math.min(dt, 0.05));
+        this.camera.position.lerp(this.desiredCamPos, camLerp);
+        this.controls.target.lerp(this.desiredTarget, camLerp);
+        this.camera.lookAt(this.controls.target);
+      } else {
+        this.controls.update();
+      }
     }
 
-    this.renderer.render(this.scene, this.machineActive ? this.machineCamera : this.camera);
+    this.renderer.render(this.scene, this.camera);
   };
 
   dispose(): void {

@@ -7,7 +7,6 @@ export const INTAKE_HALF_WIDTH = 1.22;
 export const WALL_LIFT_DEPTH = 0.77;
 
 const SLOT_HALF_DEPTH = (TILE_H + 0.13) / 2;
-const INTAKE_DEPTH = 0.68;
 
 function rectangle(path: THREE.Path, x: number, z: number, halfWidth: number, halfDepth: number) {
   path.moveTo(x - halfWidth, -z - halfDepth);
@@ -88,11 +87,12 @@ export class MachineDeck {
     this.center = this.mesh(
       new THREE.BoxGeometry((outer - 0.035) * 2, 0.14, (outer - 0.035) * 2), felt,
     );
+    this.center.castShadow = true;
     this.update(0, 0, false, 0);
   }
 
-  update(plateDrop: number, wallRise: number, slotsOpen: boolean, vibration: number) {
-    this.center.position.y = -0.07 - plateDrop * INTAKE_DEPTH + vibration;
+  update(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
+    this.center.position.y = -0.07 + plateOffset + vibration;
     const y = slotsOpen ? -WALL_LIFT_DEPTH * (1 - wallRise) : 0;
     for (const platform of this.wallPlatforms) platform.position.y = y - 0.05;
   }
