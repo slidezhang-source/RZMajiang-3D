@@ -436,6 +436,9 @@ export default function Mahjong3DTable() {
         <div ref={canvasHostRef} className="rz3d-canvas-host" />
 
         <TableEffects
+          worldRef={worldRef}
+          side={resolveTableSide(activeIds, state.selfPlayerId,
+            (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
           settingsOpen={openPopup === 'settings'}
           shuffling={shuffling}
           activeKong={state.activeKong}

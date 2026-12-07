@@ -1,3 +1,5 @@
+import type { MahjongWorld } from '../world/MahjongWorld';
+import type { TableSide } from '../core/types';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import GameEffectLayer from '@rz-client/components/GameEffectLayer';
@@ -51,6 +53,8 @@ export default function TableEffects({
   activeKong,
   selfPlayerId,
   onComplete,
+  worldRef,
+  side,
   settingsOpen,
   shuffling,
 }: {
@@ -58,6 +62,8 @@ export default function TableEffects({
   activeKong: GameEffect | null;
   selfPlayerId: PlayerId;
   onComplete: (id: number) => void;
+  worldRef: React.RefObject<MahjongWorld>;
+  side: TableSide;
   settingsOpen: boolean;
   shuffling: boolean;
 }) {
@@ -67,7 +73,7 @@ export default function TableEffects({
   const scene = useRef<ReturnType<typeof createActionScene>>();
   const stop = useRef<() => void>();
   const lastKong = useRef<number>();
-  const [caption, setCaption] = useState('');
+  const [caption, setCaption] = useState<React.ReactNode>();
   const event = effect ?? activeKong;
   useEffect(
     () => () => {
@@ -88,6 +94,7 @@ export default function TableEffects({
     if (!effect) lastKong.current = event.id;
     stop.current?.();
     const node = host.current!;
+    node.dataset.seat = String(side);
     const action = event.kind === 'hu' ? '胡' : event.kind === 'gang' ? '杠' : '碰';
     const name = (id: PlayerId) => (id === selfPlayerId ? '你' : '玩家' + 'ABCD'[id]);
     const source = event.sourcePlayer;
@@ -104,14 +111,15 @@ export default function TableEffects({
               : '明杠'
           : '碰';
     setCaption(
-      [
-        name(event.player),
-        title,
-        cardName(event.card),
-        source === undefined ? '' : name(source) + (action === '胡' ? '放炮' : '出牌'),
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      <>
+        <strong>
+          {name(event.player)} · {title}
+        </strong>
+        <small>
+          {cardName(event.card)}
+          {source === undefined ? '' : ' · ' + name(source) + (action === '胡' ? '放炮' : '出牌')}
+        </small>
+      </>,
     );
     const duration = GAME_EFFECT_CONFIG[event.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
     let frame = 0;
@@ -132,6 +140,13 @@ export default function TableEffects({
       resize();
       window.addEventListener('resize', resize);
       const draw = (t: number) => {
+        const anchor = worldRef.current?.projectActionSeat(side);
+        if (!anchor) return;
+        const halfWidth = node.offsetWidth / 2 + 4;
+        const halfHeight = node.offsetHeight / 2 + 4;
+        const x = Math.max(halfWidth, Math.min(innerWidth - halfWidth, anchor.x));
+        const y = Math.max(halfHeight + 48, Math.min(innerHeight - halfHeight - 42, anchor.y));
+        node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
         view.render(t, current.current, action, event.gangType === 'an');
         node.style.opacity = String(Math.min(1, t * 14, (1 - t) * 9));
       };
@@ -151,7 +166,7 @@ export default function TableEffects({
     }, duration);
     // 杠信号可能在补牌时提前消失，让动画自然结束。
     if (effect) return cancel;
-  }, [event, effect, selfPlayerId, onComplete, shuffling]);
+  }, [worldRef, side, event, effect, selfPlayerId, onComplete, shuffling]);
 
   return (
     <>

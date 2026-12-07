@@ -8,7 +8,7 @@ import type {
   TileInteractionMeta,
   TileSizeMode,
 } from '../core/types';
-import { TableEnvironment } from './TableEnvironment';
+import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { SpatialAudioManager } from './AudioManager';
 
@@ -310,6 +310,18 @@ export class MahjongWorld {
     }
     this.callbacks.onTileTrigger(meta);
   };
+
+  projectActionSeat(side: TableSide) {
+    const angle = SIDE_ROTATIONS[side];
+    const radius = 3.4;
+    const point = new THREE.Vector3(Math.sin(angle) * radius, 0.42, Math.cos(angle) * radius);
+    point.project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (1 + point.x) * rect.width / 2,
+      y: rect.top + (1 - point.y) * rect.height / 2,
+    };
+  }
 
   setCameraMode(mode: CameraViewMode): void {
     this.cameraMode = mode;
