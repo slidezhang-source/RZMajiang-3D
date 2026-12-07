@@ -373,9 +373,9 @@ export class TileIdentityTracker {
 
         const baseThree = gang.cards.slice(0, 3);
         baseThree.forEach((card, sub) => {
-          const isAnDown = gang.type === 'an' && (sub === 0 || sub === 2) && !hasSettlement;
+          const isAnDown = gang.type === 'an';
           drafts.push({
-            matchSig: `gang-${player.id}-${meldGroupIdx}-${sub}-${cardKey(card)}`,
+            matchSig: `gang-${player.id}-${meldGroupIdx}-${sub}-${isAnDown ? 'back' : cardKey(card)}`,
             visible: true,
             card: isAnDown ? null : card,
             faceDown: isAnDown,
@@ -386,7 +386,7 @@ export class TileIdentityTracker {
             subIndex: sub,
             groupTotal: totalMeldGroups,
             kongSourceDir: sub === 1 ? kongDir : null,
-            highlight: resolveHighlight(card, player.id, 'meld', false, !isAnDown),
+            highlight: isAnDown ? 'none' : resolveHighlight(card, player.id, 'meld', false, true),
           });
         });
 

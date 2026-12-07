@@ -39,7 +39,7 @@ export function createActionPieces(factory: RoundedTileFactory) {
       const center = brush || inGame ? 0.62 : 0;
       tiles.forEach((card, i) => {
         card.visible = hu ? i === 0 : kong || i < 3;
-        card.rotation.set(concealed && (i === 0 || i === 2) ? Math.PI / 2 : -Math.PI / 2, 0, 0, 'YXZ');
+        card.rotation.set(concealed && kong && i < 3 ? Math.PI / 2 : -Math.PI / 2, 0, 0, 'YXZ');
         card.position.set(center, TILE_D / 2, 0);
         if (hu) {
           const rise = lift * (1 - settle);

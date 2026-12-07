@@ -283,7 +283,7 @@ export function createTablePreview(host: HTMLElement) {
         for (let i = 0; i < (c.id === 'peng' ? 3 : 4); i++) {
           const mesh = tiles[i],
             top = i === 3;
-          mesh.rotation.set(c.id === 'an' && i !== 1 ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ');
+          mesh.rotation.set(c.id === 'an' && !top ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ');
           const target = new T.Vector3(
             3.25 + (top ? 1 : i) * 0.5,
             TILE_D * (top ? 1.5 : 0.5),
