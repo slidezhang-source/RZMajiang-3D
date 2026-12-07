@@ -445,7 +445,7 @@
 @media (max-width: 700px) {
   .rz3d-center-banner:has(.rz3d-view-settlement-btn) { bottom: 65px; }
 }
-.rz3d-stage[data-shuffling="true"] > :not(.rz3d-canvas-host) { visibility: hidden; }
+.rz3d-stage[data-shuffling="true"] > :not(.rz3d-canvas-host) { display: none; }
 
 .rz3d-effect-settings {
   margin: 12px 0;

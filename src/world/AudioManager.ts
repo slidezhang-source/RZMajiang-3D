@@ -1,3 +1,5 @@
+import type { ShuffleTimeline } from './ShuffleTimeline';
+
 /**
  * 3D 牌桌物理碰撞音效合成器（Web Audio API 纯程序化温润骨牌/玉石落桌声，零外部音频负担；
  * 牌名与吃碰杠胡人声播报由原仓库 useTableVoice 负责）
@@ -53,6 +55,71 @@ export class SpatialAudioManager {
 
     osc.start(t);
     osc.stop(t + 0.06);
+  }
+
+  playShuffleMachine(timing: ShuffleTimeline, mix: boolean): (() => void) | undefined {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const start = ctx.currentTime;
+    const motor = ctx.createOscillator();
+    const motorGain = ctx.createGain();
+    const noise = ctx.createBufferSource();
+    const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 1.7), ctx.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    noise.buffer = buffer;
+    noise.loop = true;
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    const muffled = ctx.createGain();
+    const soften = (param: AudioParam, time: number, value: number, length: number) => {
+      param.setValueAtTime(0, start + time);
+      param.linearRampToValueAtTime(value, start + time + Math.min(0.1, length * 0.28));
+      param.setValueAtTime(value, start + time + length * 0.73);
+      param.linearRampToValueAtTime(0, start + time + length);
+    };
+
+    motor.type = 'triangle';
+    motor.frequency.setValueAtTime(46, start);
+    motor.frequency.setValueAtTime(53, start + timing.plateCloseStart);
+    motor.frequency.setValueAtTime(62, start + timing.liftStart);
+    motorGain.gain.setValueAtTime(0, start);
+    for (const [from, to] of [
+      [timing.plateLowerStart, timing.plateLowerEnd],
+      [timing.plateCloseStart, timing.plateCloseEnd],
+      [timing.liftStart - 0.15, timing.liftEnd],
+    ]) soften(motorGain.gain, from, 0.076, to - from);
+
+    lowpass.frequency.setValueAtTime(730, start + timing.intakeStart);
+    muffled.gain.setValueAtTime(0, start);
+    for (let t = timing.intakeStart + 0.17, beat = 0; t < timing.intakeEnd - 0.1; t += 0.107, beat++) {
+      soften(muffled.gain, t, 0.29 + Math.sin(beat * 2.71) * 0.11, 0.095);
+    }
+    if (mix) {
+      lowpass.frequency.setValueAtTime(340, start + timing.rumbleStart);
+      for (let t = timing.rumbleStart; t < timing.liftStart - 0.07; t += 0.064) {
+        soften(muffled.gain, t, 0.43 + Math.sin(t * 29) * 0.11, 0.06);
+      }
+    }
+    lowpass.frequency.setValueAtTime(1500, start + timing.liftEnd);
+    for (const latch of [timing.plateLowerEnd, timing.plateCloseEnd, timing.liftEnd]) {
+      soften(muffled.gain, latch, 0.43, 0.042);
+    }
+
+    motor.connect(motorGain).connect(ctx.destination);
+    noise.connect(lowpass).connect(muffled).connect(ctx.destination);
+    motor.start(start);
+    noise.start(start);
+    const end = start + timing.end;
+    motor.stop(end);
+    noise.stop(end);
+    return () => {
+      motor.disconnect();
+      noise.disconnect();
+      motorGain.disconnect();
+      muffled.disconnect();
+    };
   }
 
   dispose(): void {

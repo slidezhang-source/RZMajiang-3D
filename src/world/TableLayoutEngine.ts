@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PhysicalTileDescriptor, TileSizeMode } from '../core/types';
 import { SIDE_ROTATIONS } from './TableEnvironment';
+import { WALL_RADIUS, WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
 
 export interface TileTransformTarget {
@@ -40,11 +41,11 @@ export function computeTileTarget(
     case 'wall': {
       // 四边双层牌墙（72 张两花色时自动缩短居中）
       const stacks = desc.groupTotal;
-      const step = TILE_W + 0.018;
+      const step = TILE_W + WALL_STEP_GAP;
       const startX = -((stacks - 1) * step) / 2;
       const x = startX + desc.slotIndex * step;
       const y = TILE_D * (0.5 + desc.subIndex);
-      const z = 3.92;
+      const z = WALL_RADIUS;
       localPos.set(x, y, z);
       // 背面朝上平扣：+Z 牌面朝下 -> rotX = +Math.PI / 2
       _euler.set(Math.PI / 2, 0, 0);

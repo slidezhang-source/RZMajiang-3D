@@ -10,7 +10,10 @@ import type {
   TileInteractionMeta,
   TileSizeMode,
 } from '../core/types';
-import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
+import { SIDE_ROTATIONS, TABLE_OUTER, TableEnvironment } from './TableEnvironment';
+import { WALL_STEP_GAP } from './MachineDeck';
+import { TILE_W } from './RoundedTileFactory';
+import { shuffleTimeline } from './ShuffleTimeline';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { SpatialAudioManager } from './AudioManager';
 
@@ -42,6 +45,9 @@ const CAMERA_PRESETS: Record<CameraViewMode, { pos: THREE.Vector3; target: THREE
 export class MahjongWorld {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly machineCamera = new THREE.OrthographicCamera();
+  private machineActive = false;
+  private stopMachineSound?: () => void;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
   private readonly tableEnv = new TableEnvironment();
@@ -94,11 +100,15 @@ export class MahjongWorld {
     this.camera = new THREE.PerspectiveCamera(41, w / h, 0.1, 80);
     this.camera.position.copy(this.desiredCamPos);
     this.camera.lookAt(this.desiredTarget);
+    this.machineCamera.position.set(0, 16, 11);
+    this.machineCamera.lookAt(0, 0, 0);
+    this.fitMachineCamera(w / h);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -167,10 +177,21 @@ export class MahjongWorld {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
+    this.fitMachineCamera(w / h);
     this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
+
+  private fitMachineCamera(aspect: number): void {
+    const halfHeight = Math.max(6.05, (TABLE_OUTER / 2 + 0.42) / aspect);
+    const halfWidth = halfHeight * aspect;
+    this.machineCamera.left = -halfWidth;
+    this.machineCamera.right = halfWidth;
+    this.machineCamera.top = halfHeight;
+    this.machineCamera.bottom = -halfHeight;
+    this.machineCamera.updateProjectionMatrix();
+  }
 
   private updatePointerCoords(clientX: number, clientY: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -179,6 +200,7 @@ export class MahjongWorld {
   }
 
   private pickHandDescriptor(): { uid: number; desc: PhysicalTileDescriptor } | null {
+    if (this.machineActive) return null;
     const meshes = this.tilePool.getInteractiveHandMeshes();
     if (meshes.length === 0) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -342,7 +364,7 @@ export class MahjongWorld {
     this.cameraMode = mode;
     this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
-    this.controls.enabled = mode === 'free';
+    this.controls.enabled = !this.machineActive && mode === 'free';
     if (mode === 'free') {
       this.camera.position.copy(this.desiredCamPos);
       this.controls.target.copy(this.desiredTarget);
@@ -392,11 +414,44 @@ export class MahjongWorld {
   }
 
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
+    if (this.machineActive) return;
+    this.machineActive = true;
+    this.controls.enabled = false;
+    this.dragState = null;
+    this.renderer.domElement.style.cursor = 'default';
+
+    const widths = [0, 0, 0, 0];
+    for (const tile of wall) {
+      const width = (tile.groupTotal - 1) * (TILE_W + WALL_STEP_GAP) + TILE_W + 0.17;
+      widths[tile.side] = Math.max(widths[tile.side], width);
+    }
     this.tableEnv.updateConsole({
       wallRemaining: wall.length, activeSide: null, dealerSide: null,
       statusLabel: mix ? '洗牌中' : '码牌中', seaActive: false,
     });
-    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), mix, done);
+    this.tableEnv.beginMachineShuffle(widths);
+    const timing = shuffleTimeline(mix);
+    this.stopMachineSound = this.audio.playShuffleMachine(timing, mix);
+    const smooth = THREE.MathUtils.smoothstep;
+    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), timing, (t, rise, slotsOpen) => {
+      const drop = smooth(t, timing.plateLowerStart, timing.plateLowerEnd)
+        * (1 - smooth(t, timing.plateCloseStart, timing.plateCloseEnd));
+      const rumble = mix
+        ? smooth(t, timing.rumbleStart, timing.rumbleStart + 0.18)
+          * (1 - smooth(t, timing.liftStart - 0.25, timing.liftStart))
+        : 0;
+      const settle = smooth(t, timing.liftEnd - 0.035, timing.liftEnd)
+        * (1 - smooth(t, timing.liftEnd, timing.liftEnd + 0.2));
+      const vibration = Math.sin(t * 79) * (0.014 * rumble + 0.004 * settle);
+      this.tableEnv.moveMachine(drop, rise, slotsOpen, vibration);
+    }, () => {
+      this.tableEnv.endMachineShuffle();
+      this.stopMachineSound?.();
+      this.stopMachineSound = undefined;
+      this.machineActive = false;
+      this.controls.enabled = this.cameraMode === 'free';
+      done();
+    });
   }
 
   /** 由 React 状态层推送全桌同步快照 */
@@ -409,6 +464,7 @@ export class MahjongWorld {
     seaActive: boolean;
     fanJiSpotlight: boolean;
   }): void {
+    if (this.machineActive) return;
     if (this.fanJiCameraActive !== params.fanJiSpotlight) {
       this.fanJiCameraActive = params.fanJiSpotlight;
       this.refreshCameraTargets();
@@ -455,7 +511,7 @@ export class MahjongWorld {
       this.controls.update();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.machineActive ? this.machineCamera : this.camera);
   };
 
   dispose(): void {
@@ -465,6 +521,8 @@ export class MahjongWorld {
     window.removeEventListener('keydown', this.audio.unlock);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerup', this.onPointerUp);
+    this.stopMachineSound?.();
+    this.tableEnv.endMachineShuffle();
     this.controls.dispose();
     this.renderer.dispose();
     this.audio.dispose();
