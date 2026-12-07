@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TableSide } from '../core/types';
+import { MachineDeck } from './MachineDeck';
 
 export const TABLE_INNER = 11.6;
 export const TABLE_OUTER = 12.9;
@@ -16,6 +17,9 @@ export const SIDE_ROTATIONS: Record<TableSide, number> = {
  */
 export class TableEnvironment {
   readonly group = new THREE.Group();
+  private readonly playingCenter = new THREE.Group();
+  private felt!: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  private machineDeck: MachineDeck | null = null;
   private readonly centerCanvas: HTMLCanvasElement;
   private readonly centerTex: THREE.CanvasTexture;
   private readonly turnBars: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
@@ -34,6 +38,7 @@ export class TableEnvironment {
     this.buildFeltSurface();
     this.buildWoodFrame();
     this.buildCenterConsole();
+    this.group.add(this.playingCenter);
     this.buildSeaBottomRipples();
   }
 
@@ -67,10 +72,10 @@ export class TableEnvironment {
       roughness: 0.88,
       metalness: 0.02,
     });
-    const felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_INNER, 0.32, TABLE_INNER), feltMat);
-    felt.position.y = -0.16;
-    felt.receiveShadow = true;
-    this.group.add(felt);
+    this.felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_INNER, 0.32, TABLE_INNER), feltMat);
+    this.felt.position.y = -0.16;
+    this.felt.receiveShadow = true;
+    this.group.add(this.felt);
 
     // 桌面暗金细内框压线（呼应 2D 牌桌内圈圆角细金线）
     const innerLineSize = 8.9;
@@ -153,7 +158,7 @@ export class TableEnvironment {
     );
     base.position.y = 0.02;
     base.receiveShadow = true;
-    this.group.add(base);
+    this.playingCenter.add(base);
 
     const goldBezel = new THREE.Mesh(
       new THREE.BoxGeometry(2.42, 0.08, 2.42),
@@ -164,7 +169,7 @@ export class TableEnvironment {
       }),
     );
     goldBezel.position.y = 0.01;
-    this.group.add(goldBezel);
+    this.playingCenter.add(goldBezel);
 
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(1.96, 1.96),
@@ -172,7 +177,7 @@ export class TableEnvironment {
     );
     screen.rotation.x = -Math.PI / 2;
     screen.position.y = 0.085;
-    this.group.add(screen);
+    this.playingCenter.add(screen);
 
     // 四向呼吸灯条
     ([0, 1, 2, 3] as TableSide[]).forEach((side) => {
@@ -187,7 +192,7 @@ export class TableEnvironment {
       pivot.rotation.y = SIDE_ROTATIONS[side];
       bar.position.set(0, 0.09, 1.07);
       pivot.add(bar);
-      this.group.add(pivot);
+      this.playingCenter.add(pivot);
       this.turnBars.push(bar);
     });
 
@@ -282,6 +287,28 @@ export class TableEnvironment {
       bar.material.emissive.setHex(isAct ? 0xd99b26 : 0x000000);
       bar.material.emissiveIntensity = isAct ? 1.35 : 0;
     });
+  }
+
+  beginMachineShuffle(wallWidths: readonly number[]) {
+    this.endMachineShuffle();
+    this.machineDeck = new MachineDeck(TABLE_INNER, this.felt.material, wallWidths, this.playingCenter);
+    this.felt.visible = false;
+    this.group.add(this.machineDeck.group);
+  }
+
+  moveMachine(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
+    this.group.position.x = vibration;
+    this.group.position.y = vibration * 0.45;
+    this.machineDeck?.update(plateOffset, wallRise, slotsOpen, vibration * 0.6);
+  }
+
+  endMachineShuffle() {
+    if (!this.machineDeck) return;
+    this.group.add(this.playingCenter);
+    this.machineDeck.dispose();
+    this.machineDeck = null;
+    this.group.position.set(0, 0, 0);
+    this.felt.visible = true;
   }
 
   tick(elapsed: number): void {

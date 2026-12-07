@@ -11,6 +11,9 @@ import type {
   TileSizeMode,
 } from '../core/types';
 import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
+import { WALL_STEP_GAP } from './MachineDeck';
+import { TILE_W } from './RoundedTileFactory';
+import { shuffleTimeline } from './ShuffleTimeline';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { SpatialAudioManager } from './AudioManager';
 
@@ -42,6 +45,8 @@ const CAMERA_PRESETS: Record<CameraViewMode, { pos: THREE.Vector3; target: THREE
 export class MahjongWorld {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private machineActive = false;
+  private stopMachineSound?: () => void;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
   private readonly tableEnv = new TableEnvironment();
@@ -99,6 +104,7 @@ export class MahjongWorld {
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -179,6 +185,7 @@ export class MahjongWorld {
   }
 
   private pickHandDescriptor(): { uid: number; desc: PhysicalTileDescriptor } | null {
+    if (this.machineActive) return null;
     const meshes = this.tilePool.getInteractiveHandMeshes();
     if (meshes.length === 0) return null;
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -339,6 +346,7 @@ export class MahjongWorld {
   }
 
   setCameraMode(mode: CameraViewMode): void {
+    if (this.machineActive) return;
     this.cameraMode = mode;
     this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
@@ -392,11 +400,47 @@ export class MahjongWorld {
   }
 
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
+    if (this.machineActive) return;
+    this.machineActive = true;
+    this.controls.enabled = false;
+    this.dragState = null;
+    this.renderer.domElement.style.cursor = 'default';
+
+    const widths = [0, 0, 0, 0];
+    for (const tile of wall) {
+      const width = (tile.groupTotal - 1) * (TILE_W + WALL_STEP_GAP) + TILE_W + 0.17;
+      widths[tile.side] = Math.max(widths[tile.side], width);
+    }
     this.tableEnv.updateConsole({
       wallRemaining: wall.length, activeSide: null, dealerSide: null,
       statusLabel: mix ? '洗牌中' : '码牌中', seaActive: false,
     });
-    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), mix, done);
+    this.tableEnv.beginMachineShuffle(widths);
+    const timing = shuffleTimeline(mix);
+    this.stopMachineSound = this.audio.playShuffleMachine(timing, mix);
+    const smooth = THREE.MathUtils.smoothstep;
+    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), timing, (t, rise, slotsOpen) => {
+      const drop = smooth(t, timing.plateLowerStart, timing.plateLowerEnd)
+        * (1 - smooth(t, timing.plateCloseStart, timing.plateCloseEnd));
+      const rumble = mix
+        ? smooth(t, timing.rumbleStart, timing.rumbleStart + 0.18)
+          * (1 - smooth(t, timing.liftStart - 0.25, timing.liftStart))
+        : 0;
+      const settle = smooth(t, timing.liftEnd - 0.035, timing.liftEnd)
+        * (1 - smooth(t, timing.liftEnd, timing.liftEnd + 0.2));
+      const vibration = Math.sin(t * 79) * (0.014 * rumble + 0.004 * settle);
+      const raise = smooth(t, 0, timing.plateRaiseEnd);
+      const plateOffset = 0.35 * raise * (1 - smooth(t, timing.plateLowerStart, timing.plateLowerEnd))
+        - 0.68 * drop;
+      this.tableEnv.moveMachine(plateOffset, rise, slotsOpen, vibration);
+    }, () => {
+      this.tableEnv.endMachineShuffle();
+      this.stopMachineSound?.();
+      this.stopMachineSound = undefined;
+      this.machineActive = false;
+      this.controls.enabled = this.cameraMode === 'free';
+      done();
+    });
   }
 
   /** 由 React 状态层推送全桌同步快照 */
@@ -409,6 +453,7 @@ export class MahjongWorld {
     seaActive: boolean;
     fanJiSpotlight: boolean;
   }): void {
+    if (this.machineActive) return;
     if (this.fanJiCameraActive !== params.fanJiSpotlight) {
       this.fanJiCameraActive = params.fanJiSpotlight;
       this.refreshCameraTargets();
@@ -437,6 +482,7 @@ export class MahjongWorld {
     const dt = this.clock.getDelta();
     const elapsed = this.clock.elapsedTime;
 
+    const holdCamera = this.machineActive;
     this.tableEnv.tick(elapsed);
     this.tilePool.tick(dt, elapsed, {
       hoveredHandIndex: this.hoveredHandIndex,
@@ -446,13 +492,15 @@ export class MahjongWorld {
       tileSize: this.tileSize,
     });
 
-    if (this.cameraMode !== 'free') {
-      const camLerp = 1 - Math.exp(-6.5 * Math.min(dt, 0.05));
-      this.camera.position.lerp(this.desiredCamPos, camLerp);
-      this.controls.target.lerp(this.desiredTarget, camLerp);
-      this.camera.lookAt(this.controls.target);
-    } else {
-      this.controls.update();
+    if (!holdCamera) {
+      if (this.cameraMode !== 'free') {
+        const camLerp = 1 - Math.exp(-6.5 * Math.min(dt, 0.05));
+        this.camera.position.lerp(this.desiredCamPos, camLerp);
+        this.controls.target.lerp(this.desiredTarget, camLerp);
+        this.camera.lookAt(this.controls.target);
+      } else {
+        this.controls.update();
+      }
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -465,6 +513,8 @@ export class MahjongWorld {
     window.removeEventListener('keydown', this.audio.unlock);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerup', this.onPointerUp);
+    this.stopMachineSound?.();
+    this.tableEnv.endMachineShuffle();
     this.controls.dispose();
     this.renderer.dispose();
     this.audio.dispose();

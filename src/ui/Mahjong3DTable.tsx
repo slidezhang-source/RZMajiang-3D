@@ -810,7 +810,6 @@ export default function Mahjong3DTable() {
                 if (!world || shuffling) return;
                 closePopup();
                 setShuffling(true);
-                setCameraMode('play');
                 const count = (state.gameRules?.allowedSuits.length ?? 3) * 36;
                 const wall = trackerRef.current.fullWall(count);
                 world.shuffle(wall, !noShuffleEnabled, () => {

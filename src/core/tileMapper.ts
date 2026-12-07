@@ -488,14 +488,16 @@ export class TileIdentityTracker {
 
   private wallDrafts(totalDeckSize: number, wallCount: number, seaActive: boolean) {
     const drafts: LogicalTileDraft[] = [];
-    const stacksPerSide = Math.ceil(totalDeckSize / 8); // 108张->14墩/边，72张->9墩/边
+    const totalStacks = Math.ceil(totalDeckSize / 2);
+    const sideOrder = [0, 2, 1, 3];
 
     let remainingToPlace = wallCount;
     for (let s = 0; s < 4 && remainingToPlace > 0; s++) {
       const wallSide = s as TableSide;
+      // 多出的墩先分给相对两边，避免末边偏短或偏离中心。
+      const stacksPerSide = Math.floor(totalStacks / 4) + Number(sideOrder[s] < totalStacks % 4);
       for (let col = 0; col < stacksPerSide && remainingToPlace > 0; col++) {
         for (let layer = 0; layer < 2 && remainingToPlace > 0; layer++) {
-          const wallSerial = wallCount - remainingToPlace;
           drafts.push({
             matchSig: `wall-${wallSide}-${col}-${layer}`,
             visible: true,
@@ -510,7 +512,6 @@ export class TileIdentityTracker {
             highlight:
               seaActive && remainingToPlace <= 4 ? 'recommended' : 'none',
           });
-          void wallSerial;
           remainingToPlace -= 1;
         }
       }

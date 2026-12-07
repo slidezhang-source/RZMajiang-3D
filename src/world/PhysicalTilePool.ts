@@ -7,6 +7,8 @@ import type {
 } from '../core/types';
 import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
 import { computeTileTarget } from './TableLayoutEngine';
+import { INTAKE_HALF_WIDTH, WALL_LIFT_DEPTH } from './MachineDeck';
+import type { ShuffleTimeline } from './ShuffleTimeline';
 import type { SpatialAudioManager } from './AudioManager';
 
 const DISCARD_DURATION = 0.24;
@@ -198,73 +200,130 @@ export class PhysicalTilePool {
 
   private shuffleFrame: ((elapsed: number) => void) | null = null;
 
-  shuffle(wall: PhysicalTileDescriptor[], start: number, mix: boolean, done: () => void): void {
+  shuffle(
+    wall: PhysicalTileDescriptor[],
+    start: number,
+    timing: ShuffleTimeline,
+    onFrame: (time: number, wallRise: number, slotsOpen: boolean) => void,
+    done: () => void,
+  ): void {
     const options = { isHovered: false, isTouchSelected: false, tileSize: 'standard' as const, elapsed: start };
-    const active = new Set(wall.map((desc) => desc.uid));
-    for (const ent of this.entities) if (!active.has(ent.uid)) ent.root.visible = false;
-    const tiles = wall.map((desc) => {
-      const ent = this.entities[desc.uid];
-      const target = computeTileTarget(desc, options);
-      const from = ent.root.visible ? ent.root.position.clone() : target.position.clone();
-      const rotation = ent.root.visible ? ent.root.quaternion.clone() : target.quaternion.clone();
-      const size = ent.root.visible ? ent.root.scale.x : 0;
-      ent.root.visible = true;
+    const remaining = this.entities.filter((ent) => ent.root.visible && ent.descriptor);
+    const heading = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
+    remaining.sort((a, b) => heading(a.root.position) - heading(b.root.position));
+
+    // Leave the hatch clear. Offset the loose piles so they read as scattered tiles.
+    const spaces: THREE.Vector3[] = [];
+    for (let x = -5; x <= 5; x++) {
+      for (let z = -5; z <= 5; z++) {
+        if (Math.max(Math.abs(x), Math.abs(z)) < 3 || Math.abs(x) + Math.abs(z) > 8) continue;
+        spaces.push(new THREE.Vector3(x * 0.72, TILE_D / 2, z * 0.72));
+      }
+    }
+    spaces.sort((a, b) => heading(a) - heading(b));
+
+    const destinations = remaining.map((_, i) => {
+      const slot = (i * 37) % spaces.length;
+      const pos = spaces[slot].clone();
+      const layer = Math.floor(i / spaces.length);
+      pos.x += Math.sin(slot * 19) * 0.13 + layer * 0.11;
+      pos.z += Math.cos(slot * 11) * 0.12 - layer * 0.08;
+      pos.y += layer * TILE_D;
+      return pos;
+    }).sort((a, b) => heading(a) - heading(b));
+
+    const clipping = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.28)];
+    const clippedMaterials = new Set<THREE.Material>();
+    const tiles = remaining.map((ent, i) => {
+      const { root, descriptor } = ent;
+      const card = descriptor?.card ?? null;
+      const materials = this.factory.getMaterials(card);
+      ent.tileMesh.material = materials;
+      for (const material of materials) {
+        material.clippingPlanes = clipping;
+        clippedMaterials.add(material);
+      }
+      const pos = destinations[i];
+      const yaw = Math.sin(i * 14.71) * 0.44 + (i % 5 === 0 ? Math.PI / 2 : 0);
+      const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        !card || descriptor?.faceDown ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ',
+      ));
+      const radius = Math.max(Math.abs(pos.x), Math.abs(pos.z));
+      const lip = pos.clone().multiplyScalar((INTAKE_HALF_WIDTH + 0.03) / radius);
+      lip.y = TILE_D / 2;
+      const end = new THREE.Vector3(lip.x * 0.31, -0.72, lip.z * 0.31);
+      const slopeAxis = new THREE.Vector3(lip.z, 0, -lip.x).normalize();
+      // Nearby tiles move in small waves so each entrance edge remains legible.
+      const delay = (radius - 1.9) * 0.23 + (i % 7) * 0.052 + (pos.y > TILE_D ? 0.11 : 0);
+      return {
+        ent, from: root.position.clone(), rotation: root.quaternion.clone(), scale: root.scale.x,
+        pos, flat, lip, end, slopeAxis, delay,
+      };
+    });
+
+    for (const ent of this.entities) {
       ent.descriptor = null;
       ent.initialized = false;
       ent.insertion = null;
       for (const child of ent.root.children) child.visible = child === ent.tileMesh;
-      return { ent, target, from, rotation, size, desc };
-    });
+    }
     this.latestPointer.visible = false;
 
-    // 按方位就近收牌，四圈交替转动，再按终点方位就近码墙。
-    const angle = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
-    tiles.sort((a, b) => angle(a.from) - angle(b.from));
-    const lanes = (wall.length === 72 ? [18, 24, 30] : [18, 24, 30, 36])
-      .flatMap((count, ring) => Array.from({ length: count }, (_, i) => ({
-        radius: 2.18 + ring * 0.85,
-        angle: 2 * Math.PI * (i + 0.25 * ring) / count - Math.PI,
-        turn: mix ? (ring % 2 ? -1 : 1) * (2.4 - ring * 0.28) : 0,
-      }))).sort((a, b) => a.angle - b.angle);
-    const paths = tiles.map((tile, i) => {
-      const lane = lanes[i];
-      const end = lane.angle + lane.turn;
-      return { tile, lane, end: Math.atan2(Math.sin(end), Math.cos(end)) };
-    }).sort((a, b) => a.end - b.end);
-    const destinations = [...tiles].sort((a, b) => angle(a.target.position) - angle(b.target.position));
+    const stagedWall = wall.map((desc) => ({
+      ent: this.entities[desc.uid], target: computeTileTarget(desc, options),
+    }));
+    const blank = this.factory.getMaterials(null);
+    const sinkEnd = 0.79;
+    const longestDelay = Math.max(0, ...tiles.map((tile) => tile.delay));
+    const delayScale = longestDelay > 0
+      ? (timing.intakeEnd - timing.intakeStart - sinkEnd) / longestDelay
+      : 0;
     const smooth = THREE.MathUtils.smoothstep;
-    const pose = new THREE.Euler(Math.PI / 2, 0, 0, 'YXZ');
-    const flat = new THREE.Quaternion();
-    const point = new THREE.Vector3();
-    const stackStart = mix ? 1.95 : 0.8;
-    let lastBeat = -1;
+    const tilt = new THREE.Quaternion();
+    let wallStaged = false;
 
     this.shuffleFrame = (elapsed) => {
       const t = elapsed - start;
-      const beat = Math.floor(t / 0.19);
-      if (beat !== lastBeat && t < stackStart + 0.8) {
-        this.audio.playTileClack(0.86 + (beat % 4) * 0.08);
-        lastBeat = beat;
+      const rise = smooth(t, timing.liftStart, timing.liftEnd);
+      const slotsOpen = t >= timing.liftStart - 0.15;
+      onFrame(t, rise, slotsOpen);
+
+      if (!slotsOpen) {
+        for (const tile of tiles) {
+          const { root } = tile.ent;
+          const scatter = smooth(t, timing.plateRaiseEnd, timing.scatterEnd);
+          const intake = t - timing.intakeStart - tile.delay * delayScale;
+          const slide = smooth(intake, 0, 0.48);
+          const sink = smooth(intake, 0.44, sinkEnd);
+          root.visible = sink < 1;
+          root.position.lerpVectors(tile.from, tile.pos, scatter);
+          root.position.y += Math.sin(scatter * Math.PI) * 0.12;
+          root.position.lerp(tile.lip, slide).lerp(tile.end, sink);
+          root.quaternion.slerpQuaternions(tile.rotation, tile.flat, scatter);
+          tilt.setFromAxisAngle(tile.slopeAxis, -Math.sin(sink * Math.PI * 0.8) * 0.66);
+          root.quaternion.premultiply(tilt);
+          root.scale.setScalar(THREE.MathUtils.lerp(tile.scale, 1, scatter));
+        }
+      } else {
+        if (!wallStaged) {
+          wallStaged = true;
+          for (const ent of this.entities) ent.root.visible = false;
+          for (const { ent, target } of stagedWall) {
+            ent.tileMesh.material = blank;
+            ent.root.quaternion.copy(target.quaternion);
+            ent.root.scale.copy(target.scale);
+          }
+        }
+        for (const { ent, target } of stagedWall) {
+          ent.root.visible = rise > 0;
+          ent.root.position.copy(target.position);
+          ent.root.position.y -= WALL_LIFT_DEPTH * (1 - rise);
+        }
       }
-      const spin = mix ? smooth(t, 0.75, stackStart) : 0;
-      paths.forEach(({ tile, lane }, i) => {
-        const { root } = tile.ent;
-        const { target, desc } = destinations[i];
-        const gather = smooth(t - 0.08 * (i % 3), 0, 0.59);
-        const stack = smooth(t - stackStart - desc.slotIndex * 0.014 - desc.subIndex * 0.13, 0, 0.55);
-        const theta = lane.angle + lane.turn * spin;
-        point.set(Math.sin(theta) * lane.radius, TILE_D / 2, Math.cos(theta) * lane.radius);
-        pose.y = theta + 0.09 * Math.sin(i * 7 + spin * 6);
-        flat.setFromEuler(pose);
-        root.position.lerpVectors(tile.from, point, gather).lerp(target.position, stack);
-        root.position.y += Math.sin(Math.PI * gather) * (0.5 + lane.radius * 0.16)
-          + Math.sin(Math.PI * stack) * (0.45 + desc.subIndex * 0.48);
-        root.quaternion.slerpQuaternions(tile.rotation, flat, gather).slerp(target.quaternion, stack);
-        root.scale.setScalar(THREE.MathUtils.lerp(tile.size, 1, gather));
-      });
-      if (t >= stackStart + 1) {
+
+      if (t >= timing.end) {
         this.shuffleFrame = null;
-        // 所有牌背相同，在完整牌墙上恢复引擎的槽位 UID。
+        for (const material of clippedMaterials) material.clippingPlanes = null;
         this.syncDescriptors(wall, { ...options, hoveredHandIndex: null, touchSelectedHandIndex: null });
         done();
       }
