@@ -456,34 +456,3 @@
 .rz3d-effect-settings legend { font-weight: 600; padding: 0 6px; }
 .rz3d-effect-settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rz3d-effect-settings select { font: inherit; color: #fff1d2; background: #163c34; border: 1px solid #968357; border-radius: 8px; padding: 8px; }
-.rz3d-action-scene {
-  position: fixed;
-  left: 0;
-  top: 0;
-  width: clamp(144px, min(41vw, 39vh), 330px);
-  aspect-ratio: 1.65;
-  z-index: 24;
-  opacity: 0;
-  pointer-events: none;
-}
-.rz3d-action-scene canvas {
-  width: 100%;
-  height: 100%;
-  mask-image: radial-gradient(ellipse closest-side, black 78%, transparent 100%);
-}
-.rz3d-action-scene span {
-  position: absolute;
-  z-index: 1;
-  top: 74%;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: rgba(5, 28, 24, 0.92);
-  text-align: center;
-  white-space: nowrap;
-  color: #fff4d9;
-  font: 600 clamp(13px, 2vh, 17px)/1.35 system-ui, sans-serif;
-}
-.rz3d-action-scene small { display: block; font-weight: 400; color: #cbdad4; }
-.rz3d-action-scene[data-seat="0"] span { top: auto; bottom: 84%; }

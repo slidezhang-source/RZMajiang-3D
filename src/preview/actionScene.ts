@@ -1,7 +1,7 @@
 import * as T from 'three';
-import { RoundedTileFactory, TILE_D, TILE_W } from '../world/RoundedTileFactory';
-import { makeInk, type Action } from './ink';
-import { makeWater } from './water';
+import { RoundedTileFactory, TILE_D } from '../world/RoundedTileFactory';
+import { type Action } from './ink';
+import { createActionPieces } from './actionPieces';
 import type { Card } from '@engine/types/card';
 
 export function createActionScene(stage: HTMLElement) {
@@ -73,17 +73,14 @@ export function createActionScene(stage: HTMLElement) {
     scene.add(mesh);
     return mesh;
   }
-  const tiles = Array.from({ length: 4 }, tile);
+  const pieces = createActionPieces(factory);
+  scene.add(pieces.group);
   for (const side of [-1, 1])
     for (let i = 0; i < 5; i++) {
       const background = tile();
       background.position.set(side * (1.65 + i * 0.52), TILE_D / 2, -2.2 + i * 0.14);
       background.rotation.set(Math.PI / 2, side * -0.26, 0, 'YXZ');
     }
-  const ink = { 碰: makeInk('碰'), 杠: makeInk('杠'), 胡: makeInk('胡') };
-  const water = makeWater();
-  scene.add(water.group, ...Object.values(ink).map((item) => item.group));
-
   // 边缘景深、暗角和侧光只作用于预览镜头。
   const target = new T.WebGLRenderTarget(1, 1, { samples: 4, type: T.HalfFloatType });
   const post = new T.Scene();
@@ -135,38 +132,12 @@ export function createActionScene(stage: HTMLElement) {
     const merge = smooth(t, 0.06, kong ? 0.26 : impact);
     const lift = smooth(t, 0.06, impact);
     const settle = smooth(t, 0.84, 1);
-    const bounce = Math.sin(Math.PI * smooth(t, impact, impact + 0.1));
-    const center = brush ? 0.62 : 0;
     const span = Math.max(kong ? 2.65 : 2.35, (brush ? 3.75 : 3.05) / camera.aspect);
     const distance = (span / (2 * Math.tan(T.MathUtils.degToRad(16)))) * (1.06 - 0.06 * lift);
     const focus = kong ? 0.32 : hu ? 0.36 : 0.09;
     camera.position.set(0, focus + distance * 0.69, distance * 0.724);
     camera.lookAt(0, focus, 0);
-    tiles.forEach((card, i) => {
-      card.visible = hu ? i === 0 : kong || i < 3;
-      card.rotation.set(concealed && (i === 0 || i === 2) ? Math.PI / 2 : -Math.PI / 2, 0, 0, 'YXZ');
-      card.position.set(center, TILE_D / 2, 0);
-      if (hu) {
-        const rise = lift * (1 - settle);
-        card.position.y += rise * (0.46 + 0.025 * Math.sin(t * 9));
-        card.rotation.set(-Math.PI / 2 + rise * 0.92, -rise * 0.24, -rise * 0.08, 'YXZ');
-      } else if (i === 3) {
-        const drop = T.MathUtils.clamp((t - 0.25) / 0.23, 0, 1);
-        card.position.y += TILE_D + 0.62 * (1 - drop * drop) + 0.045 * bounce;
-        card.rotation.y = 0.24 * (1 - drop);
-      } else {
-        card.position.x += (i - 1) * (TILE_W + (1 - merge) * 0.56 + (kong ? 0 : 0.018 * bounce));
-      }
-    });
-    for (const [key, item] of Object.entries(ink)) {
-      item.group.visible = brush && key === action;
-      if (!item.group.visible) continue;
-      item.group.position.set(-0.88, 0.52, 0.04);
-      item.group.quaternion.copy(camera.quaternion);
-      item.update(t, impact);
-    }
-    water.group.visible = style === 'C';
-    wet.value = water.group.visible ? water.update(action, t, impact) : 0;
+    wet.value = pieces.update(t, style, action, concealed, camera.quaternion);
     flow.value = t * 7;
     lens.uniforms.shaft.value = style === 'A' && hu ? lift * (1 - settle) : 0;
     lens.uniforms.speed.value = style === 'A' && !hu ? Math.sin(merge * Math.PI) : 0;
@@ -180,7 +151,7 @@ export function createActionScene(stage: HTMLElement) {
     resize,
     render,
     setCard(card: Card) {
-      for (const tile of tiles) tile.material = factory.getMaterials(card);
+      pieces.setCard(card);
     },
     dispose() {
       target.dispose();

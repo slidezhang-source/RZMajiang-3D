@@ -96,7 +96,8 @@ export function makeInk(action: Action) {
   }
   return {
     group,
-    update(t: number, impact: number) {
+    update(t: number, impact: number, flourish = true) {
+      accent.visible = sweep.visible = flourish;
       strokes.forEach((line, i) => reveal(line, ((t - 0.08) / (impact - 0.08)) * strokes.length - i));
       reveal(accent, (t - impact) * 10);
       reveal(sweep, (t - impact + 0.1) * 3);

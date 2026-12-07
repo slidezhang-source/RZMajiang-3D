@@ -1,3 +1,5 @@
+import { createActionPieces } from '../preview/actionPieces';
+import type { Action } from '../preview/ink';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Card } from '@engine/types/card';
@@ -311,15 +313,26 @@ export class MahjongWorld {
     this.callbacks.onTileTrigger(meta);
   };
 
-  projectActionSeat(side: TableSide) {
-    const angle = SIDE_ROTATIONS[side];
-    const radius = 3.4;
-    const point = new THREE.Vector3(Math.sin(angle) * radius, 0.42, Math.cos(angle) * radius);
-    point.project(this.camera);
-    const rect = this.renderer.domElement.getBoundingClientRect();
+  private pieces?: ReturnType<typeof createActionPieces>;
+
+  startAction(side: TableSide, card: Card) {
+    const pieces=this.pieces??=createActionPieces(this.tilePool.factory);
+    this.scene.add(pieces.group);
+    pieces.setCard(card);
+    const angle=SIDE_ROTATIONS[side];
+    pieces.group.position.set(Math.sin(angle)*3.4,0.72,Math.cos(angle)*3.4);
+    const facing=new THREE.Quaternion();
+    const axis=new THREE.Vector3(0,1,0);
+    const gaze=new THREE.Vector3();
     return {
-      x: rect.left + (1 + point.x) * rect.width / 2,
-      y: rect.top + (1 - point.y) * rect.height / 2,
+      render:(t:number,style:string,action:Action,concealed:boolean)=>{
+        this.camera.getWorldDirection(gaze);
+        pieces.group.rotation.y=Math.atan2(-gaze.x,-gaze.z);
+        facing.setFromAxisAngle(axis,-pieces.group.rotation.y).multiply(this.camera.quaternion);
+        pieces.group.scale.setScalar(1.16*Math.min(1,t*14,(1-t)*9));
+        pieces.update(t,style,action,concealed,facing,true);
+      },
+      close:()=>pieces.group.removeFromParent(),
     };
   }
 

@@ -6,8 +6,6 @@ import GameEffectLayer from '@rz-client/components/GameEffectLayer';
 import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
 import type { GameEffect } from '@rz-client/state/gameReducer';
 import type { PlayerId } from '@engine/types/game';
-import { cardName } from '@engine/types/card';
-import { createActionScene } from '../preview/actionScene';
 
 const styles = { A: '写实光影', B: '水墨书法', C: '水波折光' };
 const key = 'rz3d-action-style';
@@ -69,17 +67,12 @@ export default function TableEffects({
 }) {
   const [style, setStyle] = useState(readStyle);
   const current = useRef(style);
-  const host = useRef<HTMLDivElement>(null);
-  const scene = useRef<ReturnType<typeof createActionScene>>();
   const stop = useRef<() => void>();
   const lastKong = useRef<number>();
-  const [caption, setCaption] = useState<React.ReactNode>();
   const event = effect ?? activeKong;
   useEffect(
     () => () => {
       stop.current?.();
-      scene.current?.dispose();
-      scene.current = undefined;
       lastKong.current = undefined;
     },
     [],
@@ -93,63 +86,20 @@ export default function TableEffects({
     if (!event || !basic(event) || (!effect && lastKong.current === event.id)) return;
     if (!effect) lastKong.current = event.id;
     stop.current?.();
-    const node = host.current!;
-    node.dataset.seat = String(side);
     const action = event.kind === 'hu' ? '胡' : event.kind === 'gang' ? '杠' : '碰';
-    const name = (id: PlayerId) => (id === selfPlayerId ? '你' : '玩家' + 'ABCD'[id]);
-    const source = event.sourcePlayer;
-    const title =
-      action === '胡'
-        ? source === undefined
-          ? '自摸'
-          : '点炮胡'
-        : action === '杠'
-          ? event.gangType === 'an'
-            ? '暗杠'
-            : event.gangType === 'bu'
-              ? '补杠'
-              : '明杠'
-          : '碰';
-    setCaption(
-      <>
-        <strong>
-          {name(event.player)} · {title}
-        </strong>
-        <small>
-          {cardName(event.card)}
-          {source === undefined ? '' : ' · ' + name(source) + (action === '胡' ? '放炮' : '出牌')}
-        </small>
-      </>,
-    );
     const duration = GAME_EFFECT_CONFIG[event.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
     let frame = 0;
     let timer = 0;
-    const resize = () => scene.current?.resize();
+    const view = worldRef.current?.startAction(side, event.card);
     const cancel = () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
-      window.removeEventListener('resize', resize);
-      node.style.opacity = '0';
-      setCaption('');
+      view?.close();
       stop.current = undefined;
     };
     stop.current = cancel;
     try {
-      const view = (scene.current ??= createActionScene(node));
-      view.setCard(event.card);
-      resize();
-      window.addEventListener('resize', resize);
-      const draw = (t: number) => {
-        const anchor = worldRef.current?.projectActionSeat(side);
-        if (!anchor) return;
-        const halfWidth = node.offsetWidth / 2 + 4;
-        const halfHeight = node.offsetHeight / 2 + 4;
-        const x = Math.max(halfWidth, Math.min(innerWidth - halfWidth, anchor.x));
-        const y = Math.max(halfHeight + 48, Math.min(innerHeight - halfHeight - 42, anchor.y));
-        node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-        view.render(t, current.current, action, event.gangType === 'an');
-        node.style.opacity = String(Math.min(1, t * 14, (1 - t) * 9));
-      };
+      const draw = (t: number) => view?.render(t, current.current, action, event.gangType === 'an');
       draw(0);
       const start = performance.now();
       const tick = () => {
@@ -182,9 +132,6 @@ export default function TableEffects({
           }}
         />
       )}
-      <div className="rz3d-action-scene" data-style={style} ref={host}>
-        <span role="status">{caption}</span>
-      </div>
       {effect && !basic(effect) && (
         <GameEffectLayer
           effect={effect}
