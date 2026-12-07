@@ -331,6 +331,8 @@ export class MahjongWorld {
         facing.setFromAxisAngle(axis,-pieces.group.rotation.y).multiply(this.camera.quaternion);
         pieces.group.scale.setScalar(1.16*Math.min(1,t*14,(1-t)*9));
         pieces.update(t,style,action,concealed,facing,true);
+        // 碰杠使用牌池中的真实移牌，动作字在触发座位呈现。
+        if(action!=='胡')for(const tile of pieces.tiles)tile.visible=false;
       },
       close:()=>pieces.group.removeFromParent(),
     };

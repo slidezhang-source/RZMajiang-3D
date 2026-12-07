@@ -15,6 +15,7 @@ export function createActionPieces(factory: RoundedTileFactory) {
   group.add(...tiles, water.group, ...Object.values(ink).map((i) => i.group));
   return {
     group,
+    tiles,
     setCard(card: Card) {
       for (const tile of tiles) tile.material = factory.getMaterials(card);
     },
@@ -47,7 +48,7 @@ export function createActionPieces(factory: RoundedTileFactory) {
         } else if (i === 3) {
           const drop = T.MathUtils.clamp((t - 0.25) / 0.23, 0, 1);
           card.position.y += TILE_D + 0.62 * (1 - drop * drop) + 0.045 * bounce;
-          card.rotation.y = 0.24 * (1 - drop);
+
         } else {
           card.position.x += (i - 1) * (TILE_W + (1 - merge) * 0.56 + (kong ? 0 : 0.018 * bounce));
         }

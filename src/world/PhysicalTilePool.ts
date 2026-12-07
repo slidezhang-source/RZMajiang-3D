@@ -1,8 +1,8 @@
+import { ChickenFinish } from './ChickenFinish';
 import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
 import type {
   PhysicalTileDescriptor,
-  TileHighlightState,
   TileSizeMode,
 } from '../core/types';
 import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
@@ -20,9 +20,6 @@ interface TileEntity {
   bestRing: THREE.Mesh;
   glowHalo: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   kongArrow: THREE.Mesh;
-  sealBadge: THREE.Sprite;
-  sealKind: 'none' | 'chong' | 'ze' | 'gold';
-
   initialized: boolean;
   descriptor: PhysicalTileDescriptor | null;
 
@@ -36,15 +33,9 @@ interface TileEntity {
   arcHeight: number;
 }
 
-const HIGHLIGHT_COLORS: Record<Exclude<TileHighlightState, 'none'>, { hex: number; opacity: number }> = {
+const HIGHLIGHT_COLORS: Record<'same_card'|'recommended', { hex: number; opacity: number }> = {
   recommended: { hex: 0x34d399, opacity: 0.52 },
   same_card: { hex: 0x38bdf8, opacity: 0.56 },
-  chicken_chang: { hex: 0xfbbf24, opacity: 0.48 },
-  chicken_fan: { hex: 0xf59e0b, opacity: 0.58 },
-  chicken_gold: { hex: 0xfde047, opacity: 0.78 },
-  chicken_chong: { hex: 0xef4444, opacity: 0.68 },
-  chicken_ze: { hex: 0xf97316, opacity: 0.68 },
-  chicken_reverse: { hex: 0x64748b, opacity: 0.28 },
 };
 
 /**
@@ -57,7 +48,8 @@ export class PhysicalTilePool {
   readonly factory = new RoundedTileFactory();
   private readonly entities: TileEntity[] = [];
   private readonly latestPointer: THREE.Mesh;
-  private readonly sealTextures: Record<'chong' | 'ze' | 'gold', THREE.CanvasTexture>;
+  private readonly chickenFinish = new ChickenFinish();
+
 
   // 共享装饰几何体与材质
   private readonly diamondGeo = new THREE.OctahedronGeometry(0.085, 0);
@@ -85,12 +77,6 @@ export class PhysicalTilePool {
   });
 
   constructor(private readonly audio: SpatialAudioManager) {
-    this.sealTextures = {
-      chong: this.createSealTexture('冲', '#b91c1c', '#fef2f2'),
-      ze: this.createSealTexture('责', '#c2410c', '#fff7ed'),
-      gold: this.createSealTexture('金', '#b45309', '#fefce8'),
-    };
-
     for (let uid = 0; uid < PHYSICAL_POOL_SIZE; uid++) {
       const entity = this.createEntity(uid);
       this.entities.push(entity);
@@ -111,30 +97,6 @@ export class PhysicalTilePool {
     this.latestPointer.rotation.x = Math.PI;
     this.latestPointer.visible = false;
     this.group.add(this.latestPointer);
-  }
-
-  private createSealTexture(label: string, bg: string, fg: string): THREE.CanvasTexture {
-    const c = document.createElement('canvas');
-    c.width = 96;
-    c.height = 96;
-    const ctx = c.getContext('2d')!;
-    ctx.beginPath();
-    ctx.arc(48, 48, 42, 0, Math.PI * 2);
-    ctx.fillStyle = bg;
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#fde68a';
-    ctx.stroke();
-
-    ctx.fillStyle = fg;
-    ctx.font = '700 48px "PingFang SC", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 48, 51);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
   }
 
   private createEntity(uid: number): TileEntity {
@@ -181,18 +143,6 @@ export class PhysicalTilePool {
     kongArrow.visible = false;
     root.add(kongArrow);
 
-    // 冲锋鸡 / 责任鸡 / 金鸡印章
-    const sealMat = new THREE.SpriteMaterial({
-      map: this.sealTextures.chong,
-      transparent: true,
-      depthTest: false,
-    });
-    const sealBadge = new THREE.Sprite(sealMat);
-    sealBadge.scale.set(0.28, 0.28, 1);
-    sealBadge.position.set(TILE_W * 0.34, TILE_H * 0.34, TILE_D * 0.62);
-    sealBadge.visible = false;
-    root.add(sealBadge);
-
     return {
       uid,
       root,
@@ -201,8 +151,6 @@ export class PhysicalTilePool {
       bestRing,
       glowHalo,
       kongArrow,
-      sealBadge,
-      sealKind: 'none',
       initialized: false,
       descriptor: null,
       startPos: new THREE.Vector3(),
@@ -354,8 +302,8 @@ export class PhysicalTilePool {
       ent.root.visible = true;
 
       // 更新牌面材质（象牙白 / 暗淡锁定态）
-      const dimmed = Boolean(desc.isDimmed || desc.highlight === 'chicken_reverse');
-      ent.tileMesh.material = this.factory.getMaterials(desc.card, dimmed);
+      const dimmed = Boolean(desc.isDimmed);
+      ent.tileMesh.material = this.chickenFinish.apply(this.factory.getMaterials(desc.card, dimmed),desc.highlight);
 
       // 计算目标空间位姿
       const isSelfHand = desc.zone === 'hand' && desc.side === 0;
@@ -412,7 +360,13 @@ export class PhysicalTilePool {
               : desc.zone === 'exchange_out'
               ? 0.38
               : 0.30;
-          ent.arcHeight = Math.min(2, 0.8 + horizDist * 0.15);
+          if(desc.zone.startsWith('meld_')){
+            ent.flightDuration=.36;
+            const external=prevZone==='pending_discard'||prevZone==='river';
+            ent.flightElapsed=external?-.4/ent.flightDuration:0;
+            ent.arcHeight=.08;
+            ent.root.quaternion.copy(target.quaternion);
+          } else ent.arcHeight = Math.min(2, 0.8 + horizDist * 0.15);
 
           if (desc.zone === 'pending_discard' || desc.zone === 'river' || desc.zone === 'meld_peng') {
             this.audio.playTileClack(desc.zone === 'meld_peng' ? 1.25 : 1.0);
@@ -427,7 +381,7 @@ export class PhysicalTilePool {
       ent.tingDiamond.visible = Boolean(desc.hasTingMarker);
       ent.bestRing.visible = Boolean(desc.isBestTing);
 
-      if (desc.highlight !== 'none') {
+      if (desc.highlight === 'recommended' || desc.highlight === 'same_card') {
         const cfg = HIGHLIGHT_COLORS[desc.highlight];
         ent.glowHalo.visible = true;
         ent.glowHalo.material.color.setHex(cfg.hex);
@@ -451,25 +405,6 @@ export class PhysicalTilePool {
         ent.kongArrow.visible = false;
       }
 
-      const nextSeal: TileEntity['sealKind'] =
-        desc.highlight === 'chicken_chong'
-          ? 'chong'
-          : desc.highlight === 'chicken_ze'
-          ? 'ze'
-          : desc.highlight === 'chicken_gold'
-          ? 'gold'
-          : 'none';
-      if (nextSeal === 'none') {
-        ent.sealBadge.visible = false;
-        ent.sealKind = 'none';
-      } else {
-        ent.sealBadge.visible = true;
-        if (ent.sealKind !== nextSeal) {
-          ent.sealBadge.material.map = this.sealTextures[nextSeal];
-          ent.sealBadge.material.needsUpdate = true;
-          ent.sealKind = nextSeal;
-        }
-      }
     }
   }
 
@@ -485,6 +420,7 @@ export class PhysicalTilePool {
       tileSize: TileSizeMode;
     },
   ): void {
+    this.chickenFinish.time.value=elapsed;
     if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
     const holdHand = this.entities.some((ent) =>
@@ -518,7 +454,7 @@ export class PhysicalTilePool {
       // 抛物线跨区飞行或平滑阻尼就位
       if (ent.flightElapsed < 1) {
         ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
-        const p = ent.flightElapsed;
+        const p = Math.max(0,ent.flightElapsed);
         if (ent.insertion) {
           // 原地抬高越过邻牌，水平移到槽位正上方，再垂直落下。
           const lift = THREE.MathUtils.smoothstep(p, 0, 0.25);
@@ -552,10 +488,6 @@ export class PhysicalTilePool {
       if (ent.bestRing.visible) {
         ent.bestRing.rotation.z = elapsed * 1.5;
       }
-      if (ent.glowHalo.visible && desc.highlight === 'chicken_gold') {
-        ent.glowHalo.material.opacity = 0.62 + Math.sin(elapsed * 5) * 0.18;
-      }
-
       // 最新弃牌跳动金锥指针
       if (desc.isLatestDiscard || desc.zone === 'pending_discard') {
         this.latestPointer.position.set(

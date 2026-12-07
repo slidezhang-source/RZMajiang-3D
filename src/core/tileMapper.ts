@@ -327,10 +327,24 @@ export class TileIdentityTracker {
       // --- 2. 碰杠副露区 ---
       const pengGroupCount = Math.floor(player.pengCards.length / 3);
       const totalMeldGroups = pengGroupCount + player.gangEntries.length;
-      let meldGroupIdx = 0;
+      // 引擎分开返回碰组、杠组。按上帧牌值保留物理槽位，补杠不会重新排列旧组。
+      const oldSlots=new Map<string,number>();
+      for(const old of this.prevByUid.values()){
+        if(old.playerId===player.id && old.zone.startsWith('meld_') && old.card)
+          oldSlots.set(cardKey(old.card),old.slotIndex);
+      }
+      const present=[...player.pengCards,...player.gangEntries.flatMap(g=>g.cards)];
+      const reserved=new Set(present.map(c=>oldSlots.get(cardKey(c))).filter((n):n is number=>n!==undefined&&n<totalMeldGroups));
+      function slot(card:Card){
+        const previous=oldSlots.get(cardKey(card));
+        if(previous!==undefined&&previous<totalMeldGroups)return previous;
+        let next=0;while(reserved.has(next))next++;
+        reserved.add(next);return next;
+      }
 
       for (let p = 0; p < player.pengCards.length; p += 3) {
         const triplet = player.pengCards.slice(p, p + 3);
+        const meldGroupIdx=slot(triplet[0]);
         triplet.forEach((card, sub) => {
           drafts.push({
             matchSig: `peng-${player.id}-${meldGroupIdx}-${sub}-${cardKey(card)}`,
@@ -346,10 +360,10 @@ export class TileIdentityTracker {
             highlight: resolveHighlight(card, player.id, 'meld', false, true),
           });
         });
-        meldGroupIdx += 1;
       }
 
       for (const gang of player.gangEntries) {
+        const meldGroupIdx=slot(gang.cards[0]);
         const sourceSide =
           gang.fromPlayer !== undefined
             ? resolveTableSide(activeIds, state.selfPlayerId, gang.fromPlayer)
@@ -392,7 +406,6 @@ export class TileIdentityTracker {
           highlight: resolveHighlight(topCard, player.id, 'meld', false, true),
         });
 
-        meldGroupIdx += 1;
       }
 
       // --- 3. 牌河与待响应焦点牌 ---
@@ -545,6 +558,24 @@ export class TileIdentityTracker {
 
     // 收集上一帧未被复用的空闲旧牌（用于跨区域飞行匹配！）
     const releasedPrev = prevList.filter((p) => !usedUids.has(p.uid));
+
+    // 先保留补杠的三张碰牌，再取外部弃牌，余下张数来自本家手牌。
+    const bind=(idx:number,old:PhysicalTileDescriptor|undefined)=>{
+      if(!old)return;
+      assigned[idx]={...drafts[idx],uid:old.uid};usedUids.add(old.uid);
+    };
+    drafts.forEach((d,i)=>{
+      if(assigned[i]||d.zone!=='meld_gang'||!d.card)return;
+      bind(i,releasedPrev.find(p=>!usedUids.has(p.uid)&&p.zone==='meld_peng'&&p.playerId===d.playerId&&p.slotIndex===d.slotIndex&&p.subIndex===d.subIndex&&p.card&&cardEq(p.card,d.card!)));
+    });
+    drafts.forEach((d,i)=>{
+      if(assigned[i]||!d.card||!(d.zone==='meld_peng'&&d.subIndex===2||d.zone==='meld_gang_top'))return;
+      bind(i,releasedPrev.find(p=>!usedUids.has(p.uid)&&(p.zone==='pending_discard'||p.zone==='river')&&p.playerId!==d.playerId&&p.card&&cardEq(p.card,d.card!)));
+    });
+    drafts.forEach((d,i)=>{
+      if(assigned[i]||!d.zone.startsWith('meld_'))return;
+      bind(i,releasedPrev.find(p=>!usedUids.has(p.uid)&&p.zone==='hand'&&p.playerId===d.playerId&&(!p.card||!d.card||cardEq(p.card,d.card))));
+    });
 
     // Pass 2: 同牌面跨区迁移匹配（如：手牌打出飞入焦点/牌河、焦点牌滑入碰杠区、换三张归位）
     drafts.forEach((draft, idx) => {
