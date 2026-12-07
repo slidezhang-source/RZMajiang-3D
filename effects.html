@@ -4,31 +4,55 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>特效预览 · 黔中牌室</title>
+    <title>整桌特效预览 · 黔中牌室</title>
   </head>
   <body>
-    <main id="stage" aria-label="麻将特效预览"></main>
     <header>
-      <h1><i></i>特效预览</h1>
-      <nav aria-label="风格">
-        <button data-style="A"><b>A</b>写实光影</button>
-        <button data-style="B"><b>B</b>水墨书法</button>
-        <button data-style="C"><b>C</b>水波折光</button>
-      </nav>
+      <h1>黔中牌室 <em>/</em> 特效预览</h1>
+      <a href="./design/effects-review/index.html" id="review">原版参照 ↗</a>
     </header>
-    <footer>
-      <nav aria-label="动作">
-        <button data-action="碰">碰</button><button data-action="杠">杠</button
-        ><button data-action="胡">胡</button>
-      </nav>
-      <section>
-        <button id="play" aria-label="暂停"></button>
-        <button id="restart" aria-label="重播" title="重播">↺</button>
-        <input id="time" aria-label="播放进度" type="range" min="0" max="1000" value="0" />
-        <output></output>
-        <button id="loop" aria-pressed="true">循环</button>
-      </section>
-    </footer>
+    <aside>
+      <label for="event">演出目录</label
+      ><select id="event"></select>
+      <div id="library"></div>
+    </aside>
+    <main>
+      <div class="strip">
+        <h2></h2>
+        <select id="camera" aria-label="镜头">
+          <option value="play">实战视角</option>
+          <option value="top">茶室俯视</option>
+          <option value="free">自由观赏</option>
+        </select>
+      </div>
+      <div id="stage" aria-label="整桌特效舞台"></div>
+      <footer>
+        <nav aria-label="风格">
+          <button data-style="A"><i>A</i>写实光影</button><button data-style="B"><i>B</i>水墨书法</button
+          ><button data-style="C"><i>C</i>水波折光</button>
+        </nav>
+        <div class="seats">
+          <label>触发座位<select id="actor"></select></label
+          ><label>来源座位<select id="source"></select></label>
+        </div>
+        <section>
+          <button id="play">暂停</button><button id="restart">重播</button
+          ><input
+            id="time"
+            aria-label="播放进度"
+            type="range"
+            min="0"
+            max="1000"
+            value="0"
+          /><output></output
+          ><select id="speed" aria-label="播放速度">
+            <option value=".25">0.25×</option>
+            <option value=".5">0.5×</option>
+            <option selected value="1">1×</option></select
+          ><button id="loop" aria-pressed="true">循环</button>
+        </section>
+      </footer>
+    </main>
     <script type="module" src="/src/preview/main.ts"></script>
   </body>
 </html>

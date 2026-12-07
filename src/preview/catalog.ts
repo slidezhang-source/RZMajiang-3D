@@ -1,0 +1,72 @@
+export interface Cue {
+  id: string;
+  name: string;
+  group: string;
+  art: string;
+  seconds: number;
+  source: boolean;
+}
+const cues: Cue[] = [];
+function add(group: string, rows: [string, string, string, number, boolean?][]) {
+  for (const [id, name, art, seconds, source = false] of rows)
+    cues.push({ group, id, name, art, seconds, source });
+}
+add('基础动作', [
+  ['peng', '碰', '碰', 0.95, true],
+  ['ming', '明杠', '杠', 1.05, true],
+  ['an', '暗杠', '杠', 1.05],
+  ['bu', '补杠', '杠', 1.05],
+  ...(['梅', '兰', '荷'] as const).flatMap((flower): [string, string, string, number, boolean?][] => [
+    ['self' + flower, '自摸 · ' + flower, flower, 1.6],
+    ['win' + flower, '点炮胡 · ' + flower, flower, 1.6, true],
+  ]),
+]);
+add('宣告与特殊胡', [
+  ['ready', '报听', '铃', 1.4],
+  ['charge', '冲锋鸡', '鸡', 1.5],
+  ['responsible', '责任鸡', '鸡', 1.5, true],
+  ['blossom', '杠上花', '四君子', 1.9],
+  ['after', '杠上炮', '菊', 1.9, true],
+  ['rob', '抢杠胡', '兰', 1.9, true],
+  ['sea', '海底自摸', '月', 2.1],
+  ['seaWin', '海底点炮', '月', 2.1, true],
+]);
+add('大牌牌型', [
+  ['pairs', '对对胡', '钱结', 2.6],
+  ['single', '单吊', '钩', 2.6],
+  ['pure', '清一色', '玉环', 2.6],
+  ['seven', '七对', '荷', 2.6],
+  ['dragon', '龙七对', '金龙', 4.6],
+  ['earthDragon', '地龙', '地龙', 4.2],
+  ['purePairs', '清大对', '玉钱结', 4.6],
+  ['pureSingle', '清单吊', '玉钩', 4.6],
+  ['pureSeven', '清七对', '双瓣莲', 4.6],
+  ['pureDragon', '清龙七', '玉龙', 4.6],
+  ['pureEarth', '清地龙', '山玉龙', 4.6],
+  ['sky', '天胡', '楼', 4.6],
+  ['earth', '地胡', '山', 4.6],
+  ['readyHu', '报听胡', '铃', 2],
+  ['breakBell', '杀报胡', '碎铃', 2, true],
+]);
+add('翻鸡与结算', [
+  ['flip', '普通翻鸡', '翻', 2.16],
+  ['gold', '翻出金鸡', '金翻', 4],
+  ['flipped', '翻牌 · 单阶段', '单翻', 1.3],
+  ['chicken', '揭鸡 · 单阶段', '揭', 1.3],
+  ['catch', '全桌捉鸡', '捉', 3],
+  ['plain', '素瓜豆', '素', 1.8],
+  ['pattern', '胡牌牌型分', '分', 1.5],
+  ['collect', '收取牌型分', '收', 0.775],
+  ['both', '四家鸡杠分', '鸡杠分', 1.5],
+  ['gangScore', '杠分 · 单阶段', '杠分', 1.5],
+  ['transfer', '鸡杠两两结算', '结', 2.9],
+  ['drawPattern', '流局查叫', '查', 1.5],
+  ['drawCollect', '流局两两收付', '查收', 2.9],
+]);
+export const catalog = cues;
+export const sequences: Record<string, string[]> = {
+  自摸结算: ['self梅', 'seven', 'flip', 'catch', 'pattern', 'collect', 'both', 'transfer'],
+  素瓜豆结算: ['self兰', 'catch', 'plain', 'pattern', 'collect', 'both', 'transfer'],
+  抢杠结算: ['bu', 'rob', 'gold', 'catch', 'pattern', 'collect', 'both', 'transfer'],
+  流局结算: ['drawPattern', 'drawCollect'],
+};

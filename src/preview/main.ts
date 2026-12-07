@@ -1,72 +1,118 @@
-import { createActionScene } from './actionScene';
-import type { Action } from './ink';
+import { catalog, sequences } from './catalog';
+import { createTablePreview } from './tablePreview';
 import './style.css';
-const scene = createActionScene(document.querySelector('main')!);
-function resize() {
-  scene.resize();
-  dirty = true;
+const byId = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
+const scene = createTablePreview(byId('stage'));
+const picker = byId<HTMLSelectElement>('event'),
+  actor = byId<HTMLSelectElement>('actor'),
+  source = byId<HTMLSelectElement>('source'),
+  slider = byId<HTMLInputElement>('time');
+const buttons = new Map<string, HTMLButtonElement>();
+const entries = [
+  ...catalog,
+  ...Object.keys(sequences).map((id) => ({ id, name: id, group: '连续演出' })),
+];
+for (const group of new Set(entries.map((c) => c.group))) {
+  const opt = document.createElement('optgroup');
+  opt.label = group;
+  picker.append(opt);
+  const title = document.createElement('h3');
+  title.textContent = group;
+  byId('library').append(title);
+  for (const c of entries.filter((c) => c.group === group)) {
+    opt.append(new Option(c.name, c.id));
+    const b = document.createElement('button');
+    b.textContent = c.name;
+    b.onclick = () => select(c.id);
+    buttons.set(c.id, b);
+    byId('library').append(b);
+  }
 }
-let style = 'A',
-  action: Action = '碰';
-let duration = 2.4,
+for (const [i, name] of ['自己', '右家', '对家', '左家'].entries()) {
+  actor.add(new Option(name, String(i)));
+  source.add(new Option(name, String(i)));
+}
+actor.value = '3';
+source.value = '0';
+function seats() {
+  if (source.value === actor.value) source.value = String((Number(actor.value) + 1) % 4);
+  for (const o of Array.from(source.options)) o.disabled = o.value === actor.value;
+}
+actor.onchange = seats;
+seats();
+let list = [catalog[0]],
+  duration = 1,
   time = 0,
   playing = true,
   loop = true,
-  dirty = true;
-const play = document.querySelector<HTMLButtonElement>('#play')!;
-const slider = document.querySelector<HTMLInputElement>('#time')!;
-const output = document.querySelector('output')!;
-const choices = document.querySelectorAll<HTMLButtonElement>('nav button');
+  rate = 1,
+  style = 'A';
 function restart() {
   time = 0;
   playing = true;
-  duration = action === '碰' ? 2.4 : action === '杠' ? 2.8 : 3.2;
-  for (const button of choices)
-    button.setAttribute(
-      'aria-pressed',
-      String(button.dataset.style === style || button.dataset.action === action),
-    );
 }
-for (const button of choices)
-  button.onclick = () => {
-    style = button.dataset.style ?? style;
-    action = (button.dataset.action as Action) ?? action;
-    restart();
+function select(id: string) {
+  picker.value = id;
+  list = (sequences[id] ?? [id]).map((k) => catalog.find((c) => c.id === k)!);
+  duration = list.reduce((n, c) => n + c.seconds, 0);
+  buttons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === id)));
+  source.disabled = !list.some((c) => c.source);
+  restart();
+}
+picker.onchange = () => select(picker.value);
+select('peng');
+byId<HTMLSelectElement>('camera').onchange = (e) => scene.setView((e.target as HTMLSelectElement).value);
+byId<HTMLSelectElement>('speed').onchange = (e) =>
+  (rate = Number((e.target as HTMLSelectElement).value));
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-style]')) {
+  b.setAttribute('aria-pressed', String(b.dataset.style === style));
+  b.onclick = () => {
+    style = b.dataset.style!;
+    document
+      .querySelectorAll<HTMLButtonElement>('[data-style]')
+      .forEach((n) => n.setAttribute('aria-pressed', String(n.dataset.style === style)));
   };
-play.onclick = () => {
+}
+byId('play').onclick = () => {
   if (time >= duration) restart();
   else playing = !playing;
-  dirty = true;
 };
-document.querySelector<HTMLButtonElement>('#restart')!.onclick = restart;
-document.querySelector<HTMLButtonElement>('#loop')!.onclick = (event) => {
+byId('restart').onclick = restart;
+byId('loop').onclick = () => {
   loop = !loop;
-  (event.currentTarget as HTMLButtonElement).setAttribute('aria-pressed', String(loop));
+  byId('loop').setAttribute('aria-pressed', String(loop));
 };
 slider.oninput = () => {
   playing = false;
-  time = (Number(slider.value) * duration) / 1000;
-  dirty = true;
+  time = (duration * Number(slider.value)) / 1000;
 };
-window.addEventListener('resize', resize);
-resize();
-restart();
+new ResizeObserver(() => scene.resize()).observe(byId('stage'));
 let previous = performance.now();
-requestAnimationFrame(function tick(now) {
+function tick(now: number) {
   requestAnimationFrame(tick);
-  const dt = Math.min(0.08, Math.max(0, (now - previous) / 1000));
+  if (playing) time += Math.min(0.1, (now - previous) / 1000) * rate;
   previous = now;
-  if (!playing && !dirty) return;
-  dirty = false;
-  if (playing) {
-    time += dt;
-    if (time >= duration) {
-      time = loop ? 0 : duration;
-      playing = loop;
-    }
+  if (time >= duration && playing) {
+    time = loop ? time % duration : duration;
+    playing = loop;
   }
-  play.setAttribute('aria-label', playing ? '暂停' : '播放');
+  let offset = time,
+    idx = 0;
+  while (idx < list.length - 1 && offset >= list[idx].seconds) {
+    offset -= list[idx++].seconds;
+  }
+  const c = list[idx];
+  document.querySelector('h2')!.textContent = list.length > 1 ? picker.value + ' · ' + c.name : c.name;
+  byId('play').textContent = playing ? '暂停' : '播放';
   slider.value = String(Math.round((time / duration) * 1000));
-  output.value = time.toFixed(1) + ' / ' + duration.toFixed(1) + ' s';
-  scene.render(time / duration, style, action);
-});
+  document.querySelector('output')!.value = time.toFixed(1) + ' / ' + duration.toFixed(1) + ' s';
+  scene.render(
+    c,
+    Math.min(1, offset / c.seconds),
+    style,
+    Number(picker.value === '抢杠结算' && c.id === 'bu' ? source.value : actor.value),
+    Number(source.value),
+    picker.value,
+  );
+}
+requestAnimationFrame(tick);
