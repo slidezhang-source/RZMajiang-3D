@@ -22,6 +22,7 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 export function computeTileTarget(
   desc: PhysicalTileDescriptor,
   opts: {
+    topView?: boolean;
     isHovered: boolean;
     isTouchSelected: boolean;
     tileSize: TileSizeMode;
@@ -57,11 +58,9 @@ export function computeTileTarget(
 
       const step = (TILE_W + gap) * handScale;
       const drawnExtra = desc.hasDrawnGap ? 0.24 * handScale : 0;
-      // 判断整手牌是否含右侧摸牌缝隙（若当前牌即末张摸牌，整排总宽微调居中）
-      const totalWidth = (desc.groupTotal - 1) * step;
-      // 给右侧副露预留一点左移余量
-      const leftBias = desc.groupTotal < 13 ? -((13 - desc.groupTotal) * 0.14) : 0;
-      const x = leftBias - totalWidth / 2 + desc.slotIndex * step + drawnExtra;
+      // 以 13 张手牌的中心槽为原点。摸牌占右侧新槽，碰杠腾出的空间留给副露。
+      const centerSlot = 6;
+      const x = (desc.slotIndex - centerSlot) * step + drawnExtra;
       const baseZ = isSelf ? 5.18 : 4.98;
 
       if (desc.subIndex === 1) {
@@ -91,13 +90,16 @@ export function computeTileTarget(
           offsetZ += 0.08;
         }
 
-        localPos.set(x, (TILE_H * handScale) / 2 + 0.02 + liftY, baseZ + offsetZ);
-        // 微倾面向玩家第一人称摄像机
-        _euler.set(-0.27, 0, 0);
+        const height = opts.topView ? TILE_D * handScale / 2 : TILE_H * handScale / 2 + 0.035;
+        localPos.set(x, height + liftY, baseZ + offsetZ);
+        _euler.set(opts.topView ? -Math.PI / 2 : -0.27, 0, 0);
+      } else if (opts.topView) {
+        localPos.set(x, TILE_D / 2, baseZ);
+        _euler.set(Math.PI / 2, 0, 0);
       } else {
         // 对手暗手牌：直立，翡翠竹纹牌背朝向牌桌中心（玩家只见牌背）
         localPos.set(x, TILE_H / 2, baseZ);
-        _euler.set(0, Math.PI, 0);
+        _euler.set(0, 0, 0);
       }
       break;
     }
@@ -108,8 +110,8 @@ export function computeTileTarget(
       const startX = -((desc.groupTotal - 1) * step) / 2;
       const dirShift = desc.subIndex === 1 ? 0.65 : desc.subIndex === -1 ? -0.65 : 0;
       const zShift = desc.subIndex === 2 ? -0.65 : 0;
-      localPos.set(startX + desc.slotIndex * step + dirShift, TILE_D / 2 + 0.08, 3.15 + zShift);
-      _euler.set(Math.PI / 2, desc.subIndex * 0.18, 0);
+      localPos.set(startX + desc.slotIndex * step + dirShift, TILE_D / 2 + 0.08, 2.94 + zShift);
+      _euler.set(Math.PI / 2, 0, 0);
       break;
     }
 
@@ -117,8 +119,8 @@ export function computeTileTarget(
     case 'meld_gang':
     case 'meld_gang_top': {
       // 副露区位于各家右侧（从右边缘往左紧凑排列组块）
-      const groupWidth = 3 * (TILE_W + 0.018) + 0.18;
-      const rightEdgeX = 4.65;
+      const groupWidth = 3 * (TILE_W + 0.018) + 0.06;
+      const rightEdgeX = 4.50;
       const groupRightX = rightEdgeX - desc.slotIndex * groupWidth;
       const cardX = groupRightX - (2 - desc.subIndex) * (TILE_W + 0.018) - TILE_W / 2;
       const z = desc.side === 0 ? 5.02 : 4.88;
@@ -138,7 +140,7 @@ export function computeTileTarget(
     case 'pending_discard': {
       // 刚打出等待碰/杠/胡响应的焦点牌：悬浮放大在出牌者正前方
       scale.setScalar(1.22);
-      localPos.set(0, TILE_D * 0.85 + 0.18, 2.52);
+      localPos.set(0, TILE_D * 1.8, 2.52);
       _euler.set(-Math.PI / 2, 0, 0);
       break;
     }
@@ -148,15 +150,20 @@ export function computeTileTarget(
       const perRow = 6;
       const row = Math.floor(desc.slotIndex / perRow);
       const col = desc.slotIndex % perRow;
-      const colStep = TILE_W + 0.04;
-      const rowStep = TILE_H + 0.045;
-      const startX = -((perRow - 1) * colStep) / 2;
-      const startZ = 1.62;
-
-      const extraHorizOffset = desc.isBaoTingDeclaration ? (TILE_H - TILE_W) * 0.35 : 0;
-      const x = startX + col * colStep + extraHorizOffset;
-      const z = startZ + row * rowStep;
-      localPos.set(x, TILE_D / 2, z);
+      // 四家按同一方向错开，角落只属于一家。横置宣言牌按实际宽度占位。
+      const inner = 1.28;
+      const outer = 3.54;
+      const rows = Math.ceil(desc.groupTotal / perRow);
+      const size = Math.min(1, (outer - inner) / (rows * TILE_H));
+      scale.setScalar(size);
+      const declaration = desc.baoTingRiverIndex ?? -1;
+      const followsDeclaration = declaration >= row * perRow && declaration < desc.slotIndex;
+      const extra = followsDeclaration ? TILE_H - TILE_W : 0;
+      const width = desc.isBaoTingDeclaration ? TILE_H : TILE_W;
+      const start = Math.max(-inner, -perRow * TILE_W * size / 2);
+      const x = start + (col * TILE_W + extra + width / 2) * size;
+      const z = inner + (row + 0.5) * TILE_H * size;
+      localPos.set(x, TILE_D * size / 2, z);
 
       if (desc.isBaoTingDeclaration) {
         _euler.set(-Math.PI / 2, 0, Math.PI / 2);

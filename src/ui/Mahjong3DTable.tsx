@@ -20,7 +20,7 @@ import AIDecisionDock from '@rz-client/components/AIDecisionDock';
 import TingStatusHint from '@rz-client/components/TingStatusHint';
 import ScoreLedgerModal from '@rz-client/components/ScoreLedgerModal';
 import SettlementModal from '@rz-client/components/SettlementModal';
-import GameEffectLayer from '@rz-client/components/GameEffectLayer';
+import TableEffects from './TableEffects';
 import { TableSeats } from '@rz-client/components/TableSeats';
 
 import {
@@ -82,6 +82,8 @@ export default function Mahjong3DTable() {
   // 牌桌实录人声播报（万/条/筒 + 吃/碰/杠/胡/报听）
   useTableVoice(state.logEntries, 'local');
 
+  const [shuffling, setShuffling] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
   const [tileSize, setTileSize] = useState<TileSizeMode>(() => {
     try {
@@ -231,6 +233,7 @@ export default function Mahjong3DTable() {
 
   useEffect(() => {
     if (isIdle) {
+      setShuffling(false);
       if (worldRef.current) {
         worldRef.current.dispose();
         worldRef.current = null;
@@ -267,7 +270,7 @@ export default function Mahjong3DTable() {
   // 将派生状态同步推送至 3D 物理牌池与中央罗盘
   const descriptors = useMemo(
     () =>
-      trackerRef.current.buildDescriptors({
+      shuffling ? [] : trackerRef.current.buildDescriptors({
         state,
         interaction,
         ting,
@@ -278,6 +281,7 @@ export default function Mahjong3DTable() {
         debugSwapEnabled,
       }),
     [
+      shuffling,
       state,
       interaction,
       ting,
@@ -290,6 +294,7 @@ export default function Mahjong3DTable() {
   );
 
   useEffect(() => {
+    if (shuffling) return;
     const world = worldRef.current;
     if (!world || state.phase === 'idle') return;
 
@@ -338,6 +343,7 @@ export default function Mahjong3DTable() {
     state.wallRemaining,
     state.exchange,
     state.exchangeAnimation,
+    shuffling,
     state.settlement,
     state.gameEffects,
     interaction.turnPrompt,
@@ -425,19 +431,21 @@ export default function Mahjong3DTable() {
 
   return (
     <TableSeats.Provider value={activeIds}>
-      <div className="rz3d-stage" data-game-table="true">
+      <div className="rz3d-stage" data-game-table="true" data-shuffling={shuffling}>
         {/* Three.js 3D 牌桌世界容器 */}
         <div ref={canvasHostRef} className="rz3d-canvas-host" />
 
-        {/* 18 种国风仪式演出层（碰/杠/编钟报听/冲锋鸡/责任鸡/四君子胡牌/大牌黑场/翻鸡/飘分） */}
-        {(state.gameEffects[0] || state.activeKong) && (
-          <GameEffectLayer
-            activeKong={state.activeKong}
-            effect={state.gameEffects[0]}
-            selfPlayerId={state.selfPlayerId}
-            onComplete={dismissGameEffect}
-          />
-        )}
+        <TableEffects
+          worldRef={worldRef}
+          side={resolveTableSide(activeIds, state.selfPlayerId,
+            (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
+          settingsOpen={openPopup === 'settings'}
+          shuffling={shuffling}
+          activeKong={state.activeKong}
+          effect={state.gameEffects[0]}
+          selfPlayerId={state.selfPlayerId}
+          onComplete={dismissGameEffect}
+        />
 
         {/* 顶部工具与 3D 机位控制栏 */}
         <header className="rz3d-topbar">
@@ -471,13 +479,24 @@ export default function Mahjong3DTable() {
                   className={`rz3d-cam-btn ${cameraMode === mode ? 'is-active' : ''}`}
                   onClick={() => setCameraMode(mode)}
                 >
-                  {label}
+                  {label.slice(0, 2)}<span className="rz3d-view-suffix">{label.slice(2)}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具">
+          <div className="rz3d-tools-toggle">
+            <TableTool aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
+              {toolsOpen ? '收起' : '工具'}
+            </TableTool>
+          </div>
+          <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具"
+            data-open={toolsOpen || openPopup === 'snapshot' || openPopup === 'log'}
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest('button')) setToolsOpen(false);
+            }}
+            onChange={() => setToolsOpen(false)}
+          >
             <TableTool
               type="button"
               disabled={!interaction.canDebugSwap}
@@ -595,7 +614,6 @@ export default function Mahjong3DTable() {
               className="rz3d-view-settlement-btn"
               onClick={() => togglePopup('settlement')}
             >
-              <span>本局已结束（可切换「自由观赏」360°复盘牌面）</span>
               查看结算
             </button>
           )}
@@ -788,7 +806,17 @@ export default function Mahjong3DTable() {
               selfPlayerId={state.selfPlayerId}
               specialChicken={state.specialChicken}
               onNewGame={() => {
-                void rematchLocalGame();
+                const world = worldRef.current;
+                if (!world || shuffling) return;
+                closePopup();
+                setShuffling(true);
+                setCameraMode('play');
+                const count = (state.gameRules?.allowedSuits.length ?? 3) * 36;
+                const wall = trackerRef.current.fullWall(count);
+                world.shuffle(wall, !noShuffleEnabled, () => {
+                  setShuffling(false);
+                  void rematchLocalGame();
+                });
               }}
               onViewTable={closePopup}
             />

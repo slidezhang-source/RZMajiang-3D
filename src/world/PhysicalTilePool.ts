@@ -1,13 +1,16 @@
+import { ChickenFinish } from './ChickenFinish';
 import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
 import type {
   PhysicalTileDescriptor,
-  TileHighlightState,
   TileSizeMode,
 } from '../core/types';
 import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
 import { computeTileTarget } from './TableLayoutEngine';
 import type { SpatialAudioManager } from './AudioManager';
+
+const DISCARD_DURATION = 0.24;
+const INSERT_PAUSE = 0.18;
 
 interface TileEntity {
   uid: number;
@@ -17,9 +20,6 @@ interface TileEntity {
   bestRing: THREE.Mesh;
   glowHalo: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   kongArrow: THREE.Mesh;
-  sealBadge: THREE.Sprite;
-  sealKind: 'none' | 'chong' | 'ze' | 'gold';
-
   initialized: boolean;
   descriptor: PhysicalTileDescriptor | null;
 
@@ -27,20 +27,15 @@ interface TileEntity {
   targetPos: THREE.Vector3;
   targetQuat: THREE.Quaternion;
   targetScale: THREE.Vector3;
+  insertion: 'draw' | 'reorder' | null;
   flightElapsed: number;
   flightDuration: number;
   arcHeight: number;
 }
 
-const HIGHLIGHT_COLORS: Record<Exclude<TileHighlightState, 'none'>, { hex: number; opacity: number }> = {
+const HIGHLIGHT_COLORS: Record<'same_card'|'recommended', { hex: number; opacity: number }> = {
   recommended: { hex: 0x34d399, opacity: 0.52 },
   same_card: { hex: 0x38bdf8, opacity: 0.56 },
-  chicken_chang: { hex: 0xfbbf24, opacity: 0.48 },
-  chicken_fan: { hex: 0xf59e0b, opacity: 0.58 },
-  chicken_gold: { hex: 0xfde047, opacity: 0.78 },
-  chicken_chong: { hex: 0xef4444, opacity: 0.68 },
-  chicken_ze: { hex: 0xf97316, opacity: 0.68 },
-  chicken_reverse: { hex: 0x64748b, opacity: 0.28 },
 };
 
 /**
@@ -50,10 +45,11 @@ const HIGHLIGHT_COLORS: Record<Exclude<TileHighlightState, 'none'>, { hex: numbe
  */
 export class PhysicalTilePool {
   readonly group = new THREE.Group();
-  private readonly factory = new RoundedTileFactory();
+  readonly factory = new RoundedTileFactory();
   private readonly entities: TileEntity[] = [];
   private readonly latestPointer: THREE.Mesh;
-  private readonly sealTextures: Record<'chong' | 'ze' | 'gold', THREE.CanvasTexture>;
+  private readonly chickenFinish = new ChickenFinish();
+
 
   // 共享装饰几何体与材质
   private readonly diamondGeo = new THREE.OctahedronGeometry(0.085, 0);
@@ -81,12 +77,6 @@ export class PhysicalTilePool {
   });
 
   constructor(private readonly audio: SpatialAudioManager) {
-    this.sealTextures = {
-      chong: this.createSealTexture('冲', '#b91c1c', '#fef2f2'),
-      ze: this.createSealTexture('责', '#c2410c', '#fff7ed'),
-      gold: this.createSealTexture('金', '#b45309', '#fefce8'),
-    };
-
     for (let uid = 0; uid < PHYSICAL_POOL_SIZE; uid++) {
       const entity = this.createEntity(uid);
       this.entities.push(entity);
@@ -107,30 +97,6 @@ export class PhysicalTilePool {
     this.latestPointer.rotation.x = Math.PI;
     this.latestPointer.visible = false;
     this.group.add(this.latestPointer);
-  }
-
-  private createSealTexture(label: string, bg: string, fg: string): THREE.CanvasTexture {
-    const c = document.createElement('canvas');
-    c.width = 96;
-    c.height = 96;
-    const ctx = c.getContext('2d')!;
-    ctx.beginPath();
-    ctx.arc(48, 48, 42, 0, Math.PI * 2);
-    ctx.fillStyle = bg;
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#fde68a';
-    ctx.stroke();
-
-    ctx.fillStyle = fg;
-    ctx.font = '700 48px "PingFang SC", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 48, 51);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
   }
 
   private createEntity(uid: number): TileEntity {
@@ -177,18 +143,6 @@ export class PhysicalTilePool {
     kongArrow.visible = false;
     root.add(kongArrow);
 
-    // 冲锋鸡 / 责任鸡 / 金鸡印章
-    const sealMat = new THREE.SpriteMaterial({
-      map: this.sealTextures.chong,
-      transparent: true,
-      depthTest: false,
-    });
-    const sealBadge = new THREE.Sprite(sealMat);
-    sealBadge.scale.set(0.28, 0.28, 1);
-    sealBadge.position.set(TILE_W * 0.34, TILE_H * 0.34, TILE_D * 0.62);
-    sealBadge.visible = false;
-    root.add(sealBadge);
-
     return {
       uid,
       root,
@@ -197,14 +151,13 @@ export class PhysicalTilePool {
       bestRing,
       glowHalo,
       kongArrow,
-      sealBadge,
-      sealKind: 'none',
       initialized: false,
       descriptor: null,
       startPos: new THREE.Vector3(),
       targetPos: new THREE.Vector3(),
       targetQuat: new THREE.Quaternion(),
       targetScale: new THREE.Vector3(1, 1, 1),
+      insertion: null,
       flightElapsed: 1,
       flightDuration: 0.28,
       arcHeight: 0,
@@ -226,6 +179,98 @@ export class PhysicalTilePool {
     return this.entities[uid]?.descriptor ?? null;
   }
 
+  private topView = false;
+
+  setTopView(enabled: boolean): void {
+    if (this.topView === enabled) return;
+    this.topView = enabled;
+    // 自家手牌在 tick 中实时更新，对手手牌在切换视角时更新。
+    for (const ent of this.entities) {
+      const desc = ent.descriptor;
+      if (desc?.zone !== 'hand' || desc.side === 0 || desc.subIndex === 1) continue;
+      const target = computeTileTarget(desc, {
+        topView: enabled, tileSize: 'standard', isHovered: false, isTouchSelected: false, elapsed: 0,
+      });
+      ent.targetPos.copy(target.position);
+      ent.targetQuat.copy(target.quaternion);
+    }
+  }
+
+  private shuffleFrame: ((elapsed: number) => void) | null = null;
+
+  shuffle(wall: PhysicalTileDescriptor[], start: number, mix: boolean, done: () => void): void {
+    const options = { isHovered: false, isTouchSelected: false, tileSize: 'standard' as const, elapsed: start };
+    const active = new Set(wall.map((desc) => desc.uid));
+    for (const ent of this.entities) if (!active.has(ent.uid)) ent.root.visible = false;
+    const tiles = wall.map((desc) => {
+      const ent = this.entities[desc.uid];
+      const target = computeTileTarget(desc, options);
+      const from = ent.root.visible ? ent.root.position.clone() : target.position.clone();
+      const rotation = ent.root.visible ? ent.root.quaternion.clone() : target.quaternion.clone();
+      const size = ent.root.visible ? ent.root.scale.x : 0;
+      ent.root.visible = true;
+      ent.descriptor = null;
+      ent.initialized = false;
+      ent.insertion = null;
+      for (const child of ent.root.children) child.visible = child === ent.tileMesh;
+      return { ent, target, from, rotation, size, desc };
+    });
+    this.latestPointer.visible = false;
+
+    // 按方位就近收牌，四圈交替转动，再按终点方位就近码墙。
+    const angle = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
+    tiles.sort((a, b) => angle(a.from) - angle(b.from));
+    const lanes = (wall.length === 72 ? [18, 24, 30] : [18, 24, 30, 36])
+      .flatMap((count, ring) => Array.from({ length: count }, (_, i) => ({
+        radius: 2.18 + ring * 0.85,
+        angle: 2 * Math.PI * (i + 0.25 * ring) / count - Math.PI,
+        turn: mix ? (ring % 2 ? -1 : 1) * (2.4 - ring * 0.28) : 0,
+      }))).sort((a, b) => a.angle - b.angle);
+    const paths = tiles.map((tile, i) => {
+      const lane = lanes[i];
+      const end = lane.angle + lane.turn;
+      return { tile, lane, end: Math.atan2(Math.sin(end), Math.cos(end)) };
+    }).sort((a, b) => a.end - b.end);
+    const destinations = [...tiles].sort((a, b) => angle(a.target.position) - angle(b.target.position));
+    const smooth = THREE.MathUtils.smoothstep;
+    const pose = new THREE.Euler(Math.PI / 2, 0, 0, 'YXZ');
+    const flat = new THREE.Quaternion();
+    const point = new THREE.Vector3();
+    const stackStart = mix ? 1.95 : 0.8;
+    let lastBeat = -1;
+
+    this.shuffleFrame = (elapsed) => {
+      const t = elapsed - start;
+      const beat = Math.floor(t / 0.19);
+      if (beat !== lastBeat && t < stackStart + 0.8) {
+        this.audio.playTileClack(0.86 + (beat % 4) * 0.08);
+        lastBeat = beat;
+      }
+      const spin = mix ? smooth(t, 0.75, stackStart) : 0;
+      paths.forEach(({ tile, lane }, i) => {
+        const { root } = tile.ent;
+        const { target, desc } = destinations[i];
+        const gather = smooth(t - 0.08 * (i % 3), 0, 0.59);
+        const stack = smooth(t - stackStart - desc.slotIndex * 0.014 - desc.subIndex * 0.13, 0, 0.55);
+        const theta = lane.angle + lane.turn * spin;
+        point.set(Math.sin(theta) * lane.radius, TILE_D / 2, Math.cos(theta) * lane.radius);
+        pose.y = theta + 0.09 * Math.sin(i * 7 + spin * 6);
+        flat.setFromEuler(pose);
+        root.position.lerpVectors(tile.from, point, gather).lerp(target.position, stack);
+        root.position.y += Math.sin(Math.PI * gather) * (0.5 + lane.radius * 0.16)
+          + Math.sin(Math.PI * stack) * (0.45 + desc.subIndex * 0.48);
+        root.quaternion.slerpQuaternions(tile.rotation, flat, gather).slerp(target.quaternion, stack);
+        root.scale.setScalar(THREE.MathUtils.lerp(tile.size, 1, gather));
+      });
+      if (t >= stackStart + 1) {
+        this.shuffleFrame = null;
+        // 所有牌背相同，在完整牌墙上恢复引擎的槽位 UID。
+        this.syncDescriptors(wall, { ...options, hoveredHandIndex: null, touchSelectedHandIndex: null });
+        done();
+      }
+    };
+  }
+
   /** 同步新一帧逻辑牌描述子列表 */
   syncDescriptors(
     descriptors: PhysicalTileDescriptor[],
@@ -245,18 +290,20 @@ export class PhysicalTilePool {
       const desc = activeByUid.get(ent.uid);
       if (!desc || !desc.visible) {
         ent.root.visible = false;
+        ent.insertion = null;
         ent.initialized = false;
         ent.descriptor = null;
         continue;
       }
 
+      const wasDrawn = ent.descriptor?.hasDrawnGap;
       const prevZone = ent.descriptor?.zone ?? null;
       ent.descriptor = desc;
       ent.root.visible = true;
 
       // 更新牌面材质（象牙白 / 暗淡锁定态）
-      const dimmed = Boolean(desc.isDimmed || desc.highlight === 'chicken_reverse');
-      ent.tileMesh.material = this.factory.getMaterials(desc.card, dimmed);
+      const dimmed = Boolean(desc.isDimmed);
+      ent.tileMesh.material = this.chickenFinish.apply(this.factory.getMaterials(desc.card, dimmed),desc.highlight);
 
       // 计算目标空间位姿
       const isSelfHand = desc.zone === 'hand' && desc.side === 0;
@@ -264,6 +311,7 @@ export class PhysicalTilePool {
       const target = computeTileTarget(desc, {
         isHovered: isSelfHand && opts.hoveredHandIndex === handIdx,
         isTouchSelected: isSelfHand && opts.touchSelectedHandIndex === handIdx,
+        topView: this.topView,
         tileSize: opts.tileSize,
         elapsed: opts.elapsed,
       });
@@ -287,16 +335,38 @@ export class PhysicalTilePool {
         );
         const zoneChanged = prevZone !== null && prevZone !== desc.zone;
 
-        if (zoneChanged && horizDist > 0.55) {
+        const inserting = isSelfHand && desc.subIndex === 0 &&
+          ((prevZone === 'hand' && wasDrawn && !desc.hasDrawnGap) ||
+            (prevZone === 'wall' && desc.hasDrawnGap));
+        if (inserting) {
+          ent.insertion = prevZone === 'hand' ? 'reorder' : 'draw';
+          ent.startPos.copy(ent.root.position);
+          ent.flightDuration = 0.56;
+          // 负进度期间停在原位，等弃牌落定并短暂停顿后再抬牌。
+          ent.flightElapsed = ent.insertion === 'reorder'
+            ? -(DISCARD_DURATION + INSERT_PAUSE) / ent.flightDuration
+            : 0;
+        } else if (zoneChanged || (ent.insertion && desc.subIndex === 1)) {
+          ent.insertion = null;
+          ent.flightElapsed = 1;
+        }
+
+        if (!inserting && zoneChanged && horizDist > 0.55) {
           ent.startPos.copy(ent.root.position);
           ent.flightElapsed = 0;
           ent.flightDuration =
             desc.zone === 'pending_discard' || desc.zone === 'river'
-              ? 0.24
+              ? DISCARD_DURATION
               : desc.zone === 'exchange_out'
               ? 0.38
               : 0.30;
-          ent.arcHeight = Math.min(1.35, 0.35 + horizDist * 0.14);
+          if(desc.zone.startsWith('meld_')){
+            ent.flightDuration=.36;
+            const external=prevZone==='pending_discard'||prevZone==='river';
+            ent.flightElapsed=external?-.4/ent.flightDuration:0;
+            ent.arcHeight=.08;
+            ent.root.quaternion.copy(target.quaternion);
+          } else ent.arcHeight = Math.min(2, 0.8 + horizDist * 0.15);
 
           if (desc.zone === 'pending_discard' || desc.zone === 'river' || desc.zone === 'meld_peng') {
             this.audio.playTileClack(desc.zone === 'meld_peng' ? 1.25 : 1.0);
@@ -311,7 +381,7 @@ export class PhysicalTilePool {
       ent.tingDiamond.visible = Boolean(desc.hasTingMarker);
       ent.bestRing.visible = Boolean(desc.isBestTing);
 
-      if (desc.highlight !== 'none') {
+      if (desc.highlight === 'recommended' || desc.highlight === 'same_card') {
         const cfg = HIGHLIGHT_COLORS[desc.highlight];
         ent.glowHalo.visible = true;
         ent.glowHalo.material.color.setHex(cfg.hex);
@@ -335,25 +405,6 @@ export class PhysicalTilePool {
         ent.kongArrow.visible = false;
       }
 
-      const nextSeal: TileEntity['sealKind'] =
-        desc.highlight === 'chicken_chong'
-          ? 'chong'
-          : desc.highlight === 'chicken_ze'
-          ? 'ze'
-          : desc.highlight === 'chicken_gold'
-          ? 'gold'
-          : 'none';
-      if (nextSeal === 'none') {
-        ent.sealBadge.visible = false;
-        ent.sealKind = 'none';
-      } else {
-        ent.sealBadge.visible = true;
-        if (ent.sealKind !== nextSeal) {
-          ent.sealBadge.material.map = this.sealTextures[nextSeal];
-          ent.sealBadge.material.needsUpdate = true;
-          ent.sealKind = nextSeal;
-        }
-      }
     }
   }
 
@@ -369,7 +420,12 @@ export class PhysicalTilePool {
       tileSize: TileSizeMode;
     },
   ): void {
+    this.chickenFinish.time.value=elapsed;
+    if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
+    const holdHand = this.entities.some((ent) =>
+      ent.insertion === 'reorder' && ent.flightElapsed + dt / ent.flightDuration < 0.25,
+    );
     let pointerPlaced = false;
 
     for (const ent of this.entities) {
@@ -382,6 +438,7 @@ export class PhysicalTilePool {
         const t = computeTileTarget(desc, {
           isHovered: hoverState.hoveredHandIndex === handIdx,
           isTouchSelected: hoverState.touchSelectedHandIndex === handIdx,
+          topView: this.topView,
           tileSize: hoverState.tileSize,
           elapsed,
         });
@@ -397,12 +454,27 @@ export class PhysicalTilePool {
       // 抛物线跨区飞行或平滑阻尼就位
       if (ent.flightElapsed < 1) {
         ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
-        const p = ent.flightElapsed;
-        const ease = 1 - Math.pow(1 - p, 3);
-        ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
-        ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
+        const p = Math.max(0,ent.flightElapsed);
+        if (ent.insertion) {
+          // 原地抬高越过邻牌，水平移到槽位正上方，再垂直落下。
+          const lift = THREE.MathUtils.smoothstep(p, 0, 0.25);
+          const travel = THREE.MathUtils.smoothstep(p, 0.25, 0.75);
+          const drop = THREE.MathUtils.smoothstep(p, 0.75, 1);
+          const height = Math.max(ent.startPos.y, TILE_H * 2.25);
+          ent.root.position.lerpVectors(ent.startPos, ent.targetPos, travel);
+          ent.root.position.y = ent.startPos.y + (height - ent.startPos.y) * lift
+            + (ent.targetPos.y - height) * drop;
+          if (p === 1) ent.insertion = null;
+        } else {
+          const ease = p * p * (3 - 2 * p);
+          ent.root.position.lerpVectors(ent.startPos, ent.targetPos, ease);
+          ent.root.position.y += Math.sin(p * Math.PI) * ent.arcHeight;
+        }
       } else {
-        ent.root.position.lerp(ent.targetPos, smooth);
+        // 摸牌抬离牌列后，邻牌才开始让位。
+        if (!(holdHand && desc.zone === 'hand' && desc.side === 0)) {
+          ent.root.position.lerp(ent.targetPos, smooth);
+        }
       }
 
       ent.root.quaternion.slerp(ent.targetQuat, smooth);
@@ -416,10 +488,6 @@ export class PhysicalTilePool {
       if (ent.bestRing.visible) {
         ent.bestRing.rotation.z = elapsed * 1.5;
       }
-      if (ent.glowHalo.visible && desc.highlight === 'chicken_gold') {
-        ent.glowHalo.material.opacity = 0.62 + Math.sin(elapsed * 5) * 0.18;
-      }
-
       // 最新弃牌跳动金锥指针
       if (desc.isLatestDiscard || desc.zone === 'pending_discard') {
         this.latestPointer.position.set(

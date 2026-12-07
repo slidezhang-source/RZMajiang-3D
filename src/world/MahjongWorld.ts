@@ -1,3 +1,5 @@
+import { createActionPieces } from '../preview/actionPieces';
+import type { Action } from '../preview/ink';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Card } from '@engine/types/card';
@@ -8,7 +10,7 @@ import type {
   TileInteractionMeta,
   TileSizeMode,
 } from '../core/types';
-import { TableEnvironment } from './TableEnvironment';
+import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { SpatialAudioManager } from './AudioManager';
 
@@ -141,8 +143,8 @@ export class MahjongWorld {
     coolRim.position.set(-7, 9, -6);
     this.scene.add(coolRim);
 
-    const handLamp = new THREE.PointLight(0xfff3d6, 2.4, 15);
-    handLamp.position.set(0, 3.6, 6.8);
+    const handLamp = new THREE.DirectionalLight(0xfff8ef, 0.32);
+    handLamp.position.set(0, 1, 6);
     this.scene.add(handLamp);
   }
 
@@ -165,6 +167,7 @@ export class MahjongWorld {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
+    this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -310,8 +313,34 @@ export class MahjongWorld {
     this.callbacks.onTileTrigger(meta);
   };
 
+  private pieces?: ReturnType<typeof createActionPieces>;
+
+  startAction(side: TableSide, card: Card) {
+    const pieces=this.pieces??=createActionPieces(this.tilePool.factory);
+    this.scene.add(pieces.group);
+    pieces.setCard(card);
+    const angle=SIDE_ROTATIONS[side];
+    pieces.group.position.set(Math.sin(angle)*3.4,0.72,Math.cos(angle)*3.4);
+    const facing=new THREE.Quaternion();
+    const axis=new THREE.Vector3(0,1,0);
+    const gaze=new THREE.Vector3();
+    return {
+      render:(t:number,style:string,action:Action,concealed:boolean)=>{
+        this.camera.getWorldDirection(gaze);
+        pieces.group.rotation.y=Math.atan2(-gaze.x,-gaze.z);
+        facing.setFromAxisAngle(axis,-pieces.group.rotation.y).multiply(this.camera.quaternion);
+        pieces.group.scale.setScalar(1.16*Math.min(1,t*14,(1-t)*9));
+        pieces.update(t,style,action,concealed,facing,true);
+        // 碰杠使用牌池中的真实移牌，动作字在触发座位呈现。
+        if(action!=='胡')for(const tile of pieces.tiles)tile.visible=false;
+      },
+      close:()=>pieces.group.removeFromParent(),
+    };
+  }
+
   setCameraMode(mode: CameraViewMode): void {
     this.cameraMode = mode;
+    this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
     this.controls.enabled = mode === 'free';
     if (mode === 'free') {
@@ -330,17 +359,44 @@ export class MahjongWorld {
     const preset = CAMERA_PRESETS[this.cameraMode];
     this.desiredCamPos.copy(preset.pos);
     this.desiredTarget.copy(preset.target);
+    if (this.cameraMode === "play" && this.fanJiCameraActive) {
+      this.desiredTarget.set(0, 0.35, 0.25);
+    }
 
-    if (this.cameraMode === 'play') {
-      if (this.fanJiCameraActive) {
-        // 结算翻鸡过场时轻微推近桌面中心，聚焦 3D 翻牌
-        this.desiredCamPos.set(0, 7.6, 8.2);
-        this.desiredTarget.set(0, 0.35, 0.25);
-      } else if (this.tileSize === 'large') {
-        this.desiredCamPos.set(0, 8.65, 9.85);
-        this.desiredTarget.set(0, -0.36, 1.38);
+    this.camera.zoom = 1;
+    this.camera.clearViewOffset();
+    if (this.cameraMode === 'free') return;
+
+    // 投影牌桌边界，给上下 HUD 留白，再把可见范围居中。
+    const view = this.camera.clone();
+    view.position.copy(this.desiredCamPos);
+    view.lookAt(this.desiredTarget);
+    view.updateMatrixWorld();
+    const bounds = new THREE.Box3();
+    for (const x of [-5.65, 5.65]) {
+      for (const z of [-5.65, 5.65]) {
+        for (const y of [0, 0.9]) {
+          bounds.expandByPoint(new THREE.Vector3(x, y, z).project(view));
+        }
       }
     }
+    const h = this.container.clientHeight || window.innerHeight;
+    const w = h * view.aspect;
+    const top = Math.min(100, h * 0.23);
+    const bottom = Math.min(60, h * 0.14);
+    const size = bounds.getSize(new THREE.Vector3());
+    const zoom = Math.min(1.96 / size.x, 2 * (h - top - bottom) / h / size.y);
+    this.camera.zoom = zoom;
+    const centerY = (bounds.min.y + bounds.max.y) / 2;
+    this.camera.setViewOffset(w, h, 0, (bottom - top - centerY * zoom * h) / 2, w, h);
+  }
+
+  shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
+    this.tableEnv.updateConsole({
+      wallRemaining: wall.length, activeSide: null, dealerSide: null,
+      statusLabel: mix ? '洗牌中' : '码牌中', seaActive: false,
+    });
+    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), mix, done);
   }
 
   /** 由 React 状态层推送全桌同步快照 */

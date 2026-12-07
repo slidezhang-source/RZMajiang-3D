@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Card } from '@engine/types/card';
 
-export const TILE_W = 0.60;
-export const TILE_H = 0.80;
-export const TILE_D = 0.38;
+export const TILE_W = 0.48;
+export const TILE_H = 0.64;
+export const TILE_D = 0.304;
 
 /**
  * 圆角麻将牌几何体与「黔中牌室」温润象牙白 / 竹纹翡翠背 PBR 材质工厂
@@ -16,8 +16,8 @@ export class RoundedTileFactory {
   readonly backMaterial: THREE.MeshStandardMaterial;
   readonly blankFrontMaterial: THREE.MeshStandardMaterial;
 
-  private readonly frontMatCache = new Map<string, THREE.MeshStandardMaterial>();
-  private readonly dimmedFrontMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly frontMatCache = new Map<string, THREE.MeshLambertMaterial>();
+  private readonly dimmedFrontMatCache = new Map<string, THREE.MeshLambertMaterial>();
   private readonly materialArrayCache = new Map<string, THREE.Material[]>();
 
   constructor() {
@@ -32,7 +32,7 @@ export class RoundedTileFactory {
 
     this.sideMaterial = new THREE.MeshStandardMaterial({
       color: 0xf5efe0,
-      roughness: 0.24,
+      roughness: 0.56,
       metalness: 0.03,
     });
 
@@ -44,15 +44,15 @@ export class RoundedTileFactory {
 
     this.blankFrontMaterial = new THREE.MeshStandardMaterial({
       color: 0xf7f2e4,
-      roughness: 0.24,
+      roughness: 0.56,
       metalness: 0.03,
     });
 
     const backTexture = this.createBackCanvasTexture();
     this.backMaterial = new THREE.MeshStandardMaterial({
       map: backTexture,
-      roughness: 0.28,
-      metalness: 0.06,
+      roughness: 0.65,
+      metalness: 0,
     });
   }
 
@@ -116,7 +116,14 @@ export class RoundedTileFactory {
     tex.anisotropy = 8;
 
     const img = new Image();
-    img.src = `./tiles/mahjong_tiles/${key}.png`;
+    // 在贴图解码前或加载失败时仍能辨认牌值。
+    const suit = key.endsWith('wan') ? '萬' : key.endsWith('tong') ? '筒' : '条';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 104px serif';
+    ctx.fillStyle = '#183663';
+    ctx.fillText('一二三四五六七八九'[Number(key[0]) - 1], 128, 145);
+    ctx.fillStyle = suit === '萬' ? '#a32122' : '#176039';
+    ctx.fillText(suit, 128, 265);
     img.onload = () => {
       drawIvoryBase();
       // 留出圆角边距，避免花色图案拉伸到倒角侧面
@@ -124,6 +131,12 @@ export class RoundedTileFactory {
       tex.needsUpdate = true;
     };
 
+    const base = `${import.meta.env.BASE_URL}tiles/mahjong_tiles/${key}`;
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = base + '.svg';
+    };
+    img.src = base + '.png';
     return tex;
   }
 
@@ -134,7 +147,7 @@ export class RoundedTileFactory {
     if (hit) return hit;
 
     const side = dimmed ? this.dimmedSideMaterial : this.sideMaterial;
-    let front: THREE.MeshStandardMaterial;
+    let front: THREE.Material;
 
     if (!card) {
       front = dimmed ? this.dimmedSideMaterial : this.blankFrontMaterial;
@@ -142,11 +155,10 @@ export class RoundedTileFactory {
       let baseFront = this.frontMatCache.get(cardPart);
       if (!baseFront) {
         const tex = this.createFaceCanvasTexture(cardPart);
-        baseFront = new THREE.MeshStandardMaterial({
+        // 花色仅接受漫反射，避免俯视或转动镜头时高光盖住图案。
+        baseFront = new THREE.MeshLambertMaterial({
           map: tex,
           color: 0xffffff,
-          roughness: 0.22,
-          metalness: 0.03,
         });
         this.frontMatCache.set(cardPart, baseFront);
       }
@@ -158,7 +170,6 @@ export class RoundedTileFactory {
         if (!dimFront) {
           dimFront = baseFront.clone();
           dimFront.color.setHex(0x8e9994);
-          dimFront.roughness = 0.46;
           this.dimmedFrontMatCache.set(cardPart, dimFront);
         }
         front = dimFront;
