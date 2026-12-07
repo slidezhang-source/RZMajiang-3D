@@ -20,7 +20,7 @@ import AIDecisionDock from '@rz-client/components/AIDecisionDock';
 import TingStatusHint from '@rz-client/components/TingStatusHint';
 import ScoreLedgerModal from '@rz-client/components/ScoreLedgerModal';
 import SettlementModal from '@rz-client/components/SettlementModal';
-import GameEffectLayer from '@rz-client/components/GameEffectLayer';
+import TableEffects from './TableEffects';
 import { TableSeats } from '@rz-client/components/TableSeats';
 
 import {
@@ -435,15 +435,14 @@ export default function Mahjong3DTable() {
         {/* Three.js 3D 牌桌世界容器 */}
         <div ref={canvasHostRef} className="rz3d-canvas-host" />
 
-        {/* 18 种国风仪式演出层（碰/杠/编钟报听/冲锋鸡/责任鸡/四君子胡牌/大牌黑场/翻鸡/飘分） */}
-        {(state.gameEffects[0] || state.activeKong) && (
-          <GameEffectLayer
-            activeKong={state.activeKong}
-            effect={state.gameEffects[0]}
-            selfPlayerId={state.selfPlayerId}
-            onComplete={dismissGameEffect}
-          />
-        )}
+        <TableEffects
+          settingsOpen={openPopup === 'settings'}
+          shuffling={shuffling}
+          activeKong={state.activeKong}
+          effect={state.gameEffects[0]}
+          selfPlayerId={state.selfPlayerId}
+          onComplete={dismissGameEffect}
+        />
 
         {/* 顶部工具与 3D 机位控制栏 */}
         <header className="rz3d-topbar">
