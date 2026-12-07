@@ -1,7 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
-import { readFileSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 function json5TextPlugin(): Plugin {
@@ -105,16 +104,7 @@ const agentProxy = {
 
 export default defineConfig({
   base: './',
-  plugins: [json5TextPlugin(), react(), localRuntimePlugin(), {
-    name: 'effects-review-reference',
-    generateBundle() {
-      const folder = 'design/effects-review';
-      for (const file of ['index.html', ...readdirSync(path.join(__dirname, folder, 'frames')).map(name => 'frames/' + name)]) {
-        const fileName = folder + '/' + file;
-        this.emitFile({ type: 'asset', fileName, source: readFileSync(path.join(__dirname, fileName)) });
-      }
-    },
-  }],
+  plugins: [json5TextPlugin(), react(), localRuntimePlugin()],
   optimizeDeps: {
     exclude: ['rzmajiang'],
     esbuildOptions: {
