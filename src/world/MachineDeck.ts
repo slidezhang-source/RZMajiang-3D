@@ -19,7 +19,7 @@ function rectangle(path: THREE.Path, x: number, z: number, halfWidth: number, ha
 /** 可见的升降台面、进牌斜边和四边出牌缝。 */
 export class MachineDeck {
   readonly group = new THREE.Group();
-  private readonly center: THREE.Mesh;
+  private readonly center = new THREE.Group();
   private readonly wallPlatforms: THREE.Mesh[] = [];
   private readonly geometries = new Set<THREE.BufferGeometry>();
   private readonly recess = new THREE.MeshBasicMaterial({ color: 0x040a09, side: THREE.BackSide });
@@ -27,7 +27,7 @@ export class MachineDeck {
     color: 0x34473e, roughness: 0.83, side: THREE.DoubleSide,
   });
 
-  constructor(size: number, felt: THREE.Material, wallWidths: readonly number[]) {
+  constructor(size: number, felt: THREE.Material, wallWidths: readonly number[], console: THREE.Group) {
     const top = new THREE.Shape();
     rectangle(top, 0, 0, size / 2, size / 2);
     const centerHole = new THREE.Path();
@@ -84,15 +84,18 @@ export class MachineDeck {
     rim.computeVertexNormals();
     this.mesh(rim, this.bevel);
 
-    this.center = this.mesh(
-      new THREE.BoxGeometry((outer - 0.035) * 2, 0.14, (outer - 0.035) * 2), felt,
+    this.group.add(this.center);
+    const plate = this.mesh(
+      new THREE.BoxGeometry((outer - 0.035) * 2, 0.14, (outer - 0.035) * 2), felt, this.center,
     );
-    this.center.castShadow = true;
+    plate.position.y = -0.07;
+    plate.castShadow = true;
+    this.center.add(console);
     this.update(0, 0, false, 0);
   }
 
   update(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
-    this.center.position.y = -0.07 + plateOffset + vibration;
+    this.center.position.y = plateOffset + vibration;
     const y = slotsOpen ? -WALL_LIFT_DEPTH * (1 - wallRise) : 0;
     for (const platform of this.wallPlatforms) platform.position.y = y - 0.05;
   }

@@ -291,9 +291,8 @@ export class TableEnvironment {
 
   beginMachineShuffle(wallWidths: readonly number[]) {
     this.endMachineShuffle();
-    this.machineDeck = new MachineDeck(TABLE_INNER, this.felt.material, wallWidths);
+    this.machineDeck = new MachineDeck(TABLE_INNER, this.felt.material, wallWidths, this.playingCenter);
     this.felt.visible = false;
-    this.playingCenter.visible = false;
     this.group.add(this.machineDeck.group);
   }
 
@@ -304,11 +303,12 @@ export class TableEnvironment {
   }
 
   endMachineShuffle() {
-    this.machineDeck?.dispose();
+    if (!this.machineDeck) return;
+    this.group.add(this.playingCenter);
+    this.machineDeck.dispose();
     this.machineDeck = null;
     this.group.position.set(0, 0, 0);
     this.felt.visible = true;
-    this.playingCenter.visible = true;
   }
 
   tick(elapsed: number): void {
