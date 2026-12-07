@@ -208,6 +208,8 @@ export class PhysicalTilePool {
       const from = ent.root.visible ? ent.root.position.clone() : target.position.clone();
       const rotation = ent.root.visible ? ent.root.quaternion.clone() : target.quaternion.clone();
       const size = ent.root.visible ? ent.root.scale.x : 0;
+      // 收牌时保留原牌面，清除结算时附加的鸡牌材质。
+      ent.tileMesh.material = this.factory.getMaterials(ent.descriptor?.card ?? null);
       ent.root.visible = true;
       ent.descriptor = null;
       ent.initialized = false;
