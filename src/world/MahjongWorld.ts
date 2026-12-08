@@ -15,6 +15,7 @@ import { WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W } from './RoundedTileFactory';
 import { shuffleTimeline } from './ShuffleTimeline';
 import { PhysicalTilePool } from './PhysicalTilePool';
+import { BaoTingSpotlight, type BaoTingCue } from './BaoTingSpotlight';
 import { SpatialAudioManager } from './AudioManager';
 
 export interface MahjongWorldCallbacks {
@@ -49,6 +50,7 @@ export class MahjongWorld {
   private stopMachineSound?: () => void;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
+  private readonly baoTingLight = new BaoTingSpotlight();
   private readonly tableEnv = new TableEnvironment();
   private readonly audio = new SpatialAudioManager();
   private readonly tilePool: PhysicalTilePool;
@@ -121,7 +123,7 @@ export class MahjongWorld {
 
     this.setupLights();
     this.scene.add(this.tableEnv.group);
-    this.scene.add(this.tilePool.group);
+    this.scene.add(this.tilePool.group, this.baoTingLight.group);
 
     this.bindEvents();
     this.loop();
@@ -434,6 +436,7 @@ export class MahjongWorld {
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
     if (this.machineActive) return;
     this.machineActive = true;
+    this.baoTingLight.setCue(null, this.clock.elapsedTime);
     this.controls.enabled = false;
     this.dragState = null;
     this.renderer.domElement.style.cursor = 'default';
@@ -475,6 +478,7 @@ export class MahjongWorld {
     statusLabel: string;
     seaActive: boolean;
     fanJiSpotlight: boolean;
+    baoTingCue?: BaoTingCue;
   }): void {
     if (this.machineActive) return;
     if (this.fanJiCameraActive !== params.fanJiSpotlight) {
@@ -490,11 +494,13 @@ export class MahjongWorld {
       dealerSide: params.dealerSide,
     });
 
+    const elapsed = this.clock.getElapsedTime();
+    this.baoTingLight.setCue(params.baoTingCue ?? null, elapsed);
     this.tilePool.syncDescriptors(params.descriptors, {
       hoveredHandIndex: this.hoveredHandIndex,
       touchSelectedHandIndex: this.touchSelectedHandIndex,
       tileSize: this.tileSize,
-      elapsed: this.clock.getElapsedTime(),
+      elapsed,
     });
   }
 
@@ -507,6 +513,7 @@ export class MahjongWorld {
 
     const holdCamera = this.machineActive;
     this.tableEnv.tick(elapsed);
+    this.baoTingLight.tick(elapsed);
     this.tilePool.tick(dt, elapsed, {
       hoveredHandIndex: this.hoveredHandIndex,
       touchSelectedHandIndex: this.touchSelectedHandIndex,
@@ -538,6 +545,7 @@ export class MahjongWorld {
     window.removeEventListener('pointerup', this.onPointerUp);
     this.stopMachineSound?.();
     this.tableEnv.endMachineShuffle();
+    this.baoTingLight.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     this.audio.dispose();

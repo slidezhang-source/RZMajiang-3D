@@ -21,6 +21,7 @@ import TingStatusHint from '@rz-client/components/TingStatusHint';
 import ScoreLedgerModal from '@rz-client/components/ScoreLedgerModal';
 import SettlementModal from '@rz-client/components/SettlementModal';
 import TableEffects from './TableEffects';
+import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
 import { TableSeats } from '@rz-client/components/TableSeats';
 
 import {
@@ -331,6 +332,15 @@ export default function Mahjong3DTable() {
       state.gameEffects[0]?.kind === 'fan_ji' || state.gameEffects[0]?.kind === 'catch_ji',
     );
 
+    const currentEffect = state.gameEffects[0];
+    const baoTingCue = currentEffect?.kind === 'bao_ting' && !settlementVisuals.hasSettlement
+      ? {
+          id: currentEffect.id,
+          side: resolveTableSide(activeIds, state.selfPlayerId, currentEffect.player),
+          duration: GAME_EFFECT_CONFIG.bao_ting.duration / GAME_EFFECT_PLAYBACK_RATE / 1000,
+        }
+      : undefined;
+
     world.syncWorld({
       descriptors,
       wallRemaining: state.wallRemaining,
@@ -339,6 +349,7 @@ export default function Mahjong3DTable() {
       statusLabel,
       seaActive: interaction.seaActive,
       fanJiSpotlight,
+      baoTingCue,
     });
   }, [
     descriptors,
