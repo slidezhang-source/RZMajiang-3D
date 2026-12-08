@@ -143,6 +143,7 @@ export class TileIdentityTracker {
       // 结算时优先使用权威公开手牌
       const settledCards = state.settlement?.playerCards?.[player.id]?.hand ?? null;
       const handCards = settledCards ?? player.hand;
+      const opponentLocked = !isSelf && !hasSettlement && Boolean(player.isBaoTing);
 
       // 开局换牌飞出过场中的扣牌
       const exAnim = state.exchangeAnimation;
@@ -196,7 +197,7 @@ export class TileIdentityTracker {
             : -1;
 
         for (let i = 0; i < effectiveHandCount; i++) {
-          const card = handCards ? handCards[i] : null;
+          const card = opponentLocked ? null : handCards?.[i] ?? null;
           const hasDrawnGap =
             isSelf &&
             !hasSettlement &&
@@ -295,6 +296,7 @@ export class TileIdentityTracker {
             subIndex: hasSettlement ? 1 : 0, // subIndex=1 标记结算推倒平摊态
             groupTotal: effectiveHandCount,
             hasDrawnGap,
+            isBaoTing: Boolean(player.isBaoTing),
             isDimmed,
             hasTingMarker,
             isBestTing,

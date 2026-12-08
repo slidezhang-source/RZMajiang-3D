@@ -4,6 +4,9 @@ import { SIDE_ROTATIONS } from './TableEnvironment';
 import { WALL_RADIUS, WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
 
+export const SELF_HAND_RADIUS = 5.18;
+export const OPPONENT_HAND_RADIUS = 4.98;
+
 export interface TileTransformTarget {
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
@@ -62,7 +65,7 @@ export function computeTileTarget(
       // 以 13 张手牌的中心槽为原点。摸牌占右侧新槽，碰杠腾出的空间留给副露。
       const centerSlot = 6;
       const x = (desc.slotIndex - centerSlot) * step + drawnExtra;
-      const baseZ = isSelf ? 5.18 : 4.98;
+      const baseZ = isSelf ? SELF_HAND_RADIUS : OPPONENT_HAND_RADIUS;
 
       if (desc.subIndex === 1) {
         // 结算阶段：四家手牌全部向后推倒平摊亮面！
@@ -94,7 +97,7 @@ export function computeTileTarget(
         const height = opts.topView ? TILE_D * handScale / 2 : TILE_H * handScale / 2 + 0.035;
         localPos.set(x, height + liftY, baseZ + offsetZ);
         _euler.set(opts.topView ? -Math.PI / 2 : -0.27, 0, 0);
-      } else if (opts.topView) {
+      } else if (opts.topView || desc.isBaoTing) {
         localPos.set(x, TILE_D / 2, baseZ);
         _euler.set(Math.PI / 2, 0, 0);
       } else {

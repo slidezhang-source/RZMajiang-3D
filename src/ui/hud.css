@@ -404,37 +404,124 @@
   color: #f5dfab;
 }
 
+/* The canvas reads the same responsive flag as the toolbar. */
 .rz3d-topbar { white-space: nowrap; }
-.rz3d-tools-toggle { display: none; pointer-events: auto; }
+.rz3d-toolbar-controls { display: contents; }
+.rz3d-tools-toggle, .rz3d-tools-backdrop { display: none; }
 
-@media (max-width: 1200px) {
-  .rz3d-tools-toggle { display: block; }
-  .rz3d-topbar-right { display: none; }
-  .rz3d-topbar-right[data-open="true"] {
+@media (max-width: 1200px), (max-height: 500px) and (pointer: coarse) {
+  .rz3d-canvas-host {
+    --rz3d-compact: 1;
+    --rz3d-safe-top: env(safe-area-inset-top, 0px);
+    --rz3d-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --rz3d-safe-left: env(safe-area-inset-left, 0px);
+    --rz3d-safe-right: env(safe-area-inset-right, 0px);
+  }
+
+  .rz3d-topbar {
+    top: max(6px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    justify-content: flex-end;
+  }
+
+  .rz3d-tools-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    pointer-events: auto;
+  }
+
+  .rz3d-tools-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    color: #f4eddb;
+    background: #183b34;
+    border: 1px solid #618277;
+    border-radius: 11px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .rz3d-tools-chevron {
+    width: 7px;
+    height: 7px;
+    border-right: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+  }
+
+  .rz3d-tools-toggle[aria-expanded="true"] .rz3d-tools-chevron {
+    transform: translateY(2px) rotate(225deg);
+  }
+
+  .rz3d-toolbar-controls { display: none; }
+  .rz3d-toolbar-controls[data-open="true"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    display: grid;
-    grid-template-columns: repeat(2, auto);
-    padding: 12px;
-    border: 1px solid #856f43;
+    width: min(320px, 100%);
+    max-height: calc(100dvh - max(6px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)) - 50px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 10px;
+    border: 1px solid #857549;
     border-radius: 14px;
     background: #102e28;
-    box-shadow: 0 8px 24px #0006;
+    box-shadow: 0 8px 24px #0008;
+    pointer-events: auto;
+  }
+
+  .rz3d-brand-group { display: none; }
+  .rz3d-cam-group { width: 100%; }
+  .rz3d-cam-btn { flex: 1; padding-inline: 5px; }
+  .rz3d-topbar-right {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rz3d-toolbar-controls button, .rz3d-toolbar-controls select { min-height: 44px; }
+  .rz3d-topbar-left button, .rz3d-cam-btn { min-width: 44px; }
+  .rz3d-topbar-right > [data-table-popup] > button { width: 100%; }
+
+  .rz3d-topbar-right > [data-table-popup]:has(> button[aria-expanded="true"]) { grid-column: 1 / -1; }
+  .rz3d-topbar-right [aria-label="决策快照列表"],
+  .rz3d-topbar-right [aria-label="操作记录列表"] {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 6px 0 0;
+    white-space: normal;
+  }
+
+  .rz3d-seat-top { top: max(7px, env(safe-area-inset-top)); }
+  .rz3d-seat-left { left: max(6px, env(safe-area-inset-left)); }
+  .rz3d-seat-right { right: max(6px, env(safe-area-inset-right)); }
+  .rz3d-seat-bottom {
+    left: max(8px, env(safe-area-inset-left));
+    bottom: max(7px, env(safe-area-inset-bottom));
+  }
+  .rz3d-bottom-right-dock {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(7px, env(safe-area-inset-bottom));
+    gap: 6px;
   }
 }
-@media (max-width: 700px) {
-  .rz3d-brand-group { display: none; }
-  .rz3d-topbar { left: 6px; right: 6px; gap: 4px; }
-}
-@media (max-width: 450px) {
-  .rz3d-view-suffix { display: none; }
-  .rz3d-cam-btn { padding: 7px 8px; }
-}
 @media (max-aspect-ratio: 3/2) {
-  .rz3d-seat-left, .rz3d-seat-right { top: 62px; transform: none; }
-  .rz3d-seat-left { left: 5px; }
-  .rz3d-seat-right { right: 5px; }
+  .rz3d-seat-left, .rz3d-seat-top, .rz3d-seat-right { top: calc(51px + env(safe-area-inset-top)); }
+  .rz3d-seat-left, .rz3d-seat-right { transform: none; }
   .rz3d-seat-pill { padding: 4px 6px; gap: 3px; font-size: 11px; }
 }
 .rz3d-center-banner:has(.rz3d-view-settlement-btn) {

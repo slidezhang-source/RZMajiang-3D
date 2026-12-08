@@ -47,7 +47,9 @@ const HIGHLIGHT_COLORS: Record<'same_card'|'recommended', { hex: number; opacity
  */
 export class PhysicalTilePool {
   readonly group = new THREE.Group();
-  readonly factory = new RoundedTileFactory();
+  readonly factory: RoundedTileFactory;
+  tilesMoving = false;
+  decorationsMoving = false;
   private readonly entities: TileEntity[] = [];
   private readonly latestPointer: THREE.Mesh;
   private readonly chickenFinish = new ChickenFinish();
@@ -78,7 +80,8 @@ export class PhysicalTilePool {
     metalness: 0.75,
   });
 
-  constructor(private readonly audio: SpatialAudioManager) {
+  constructor(private readonly audio: SpatialAudioManager, onTextureReady: () => void) {
+    this.factory = new RoundedTileFactory(onTextureReady);
     for (let uid = 0; uid < PHYSICAL_POOL_SIZE; uid++) {
       const entity = this.createEntity(uid);
       this.entities.push(entity);
@@ -480,6 +483,8 @@ export class PhysicalTilePool {
     },
   ): void {
     this.chickenFinish.time.value=elapsed;
+    this.tilesMoving = Boolean(this.shuffleFrame);
+    this.decorationsMoving = false;
     if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
     const holdHand = this.entities.some((ent) =>
@@ -508,6 +513,15 @@ export class PhysicalTilePool {
         ent.targetPos.copy(t.position);
         ent.targetQuat.copy(t.quaternion);
         ent.targetScale.copy(t.scale);
+      }
+
+      if (ent.flightElapsed < 1 || ent.root.position.distanceToSquared(ent.targetPos) > 1e-8 ||
+          ent.root.scale.distanceToSquared(ent.targetScale) > 1e-8 ||
+          1 - Math.abs(ent.root.quaternion.dot(ent.targetQuat)) > 1e-8) {
+        this.tilesMoving = true;
+      }
+      if (ent.tingDiamond.visible || ent.bestRing.visible || desc.highlight === 'chicken_gold') {
+        this.decorationsMoving = true;
       }
 
       // 抛物线跨区飞行或平滑阻尼就位
@@ -560,6 +574,7 @@ export class PhysicalTilePool {
       }
     }
 
+    this.decorationsMoving ||= pointerPlaced;
     if (!pointerPlaced) {
       this.latestPointer.visible = false;
     }

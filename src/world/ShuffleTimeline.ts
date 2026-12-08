@@ -8,8 +8,6 @@ export function shuffleTimeline(mix: boolean) {
   return {
     plateRaiseEnd,
     scatterEnd: 0.98,
-    plateLowerStart: 0.70,
-    plateLowerEnd: 1.22,
     intakeStart,
     intakeEnd,
     plateCloseStart: intakeEnd,

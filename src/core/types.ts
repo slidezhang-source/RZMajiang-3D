@@ -58,6 +58,7 @@ export interface PhysicalTileDescriptor {
   groupTotal: number;
   /** 人类手牌附加元信息 */
   hasDrawnGap?: boolean;
+  isBaoTing?: boolean;
   isDimmed?: boolean;
   hasTingMarker?: boolean;
   isBestTing?: boolean;

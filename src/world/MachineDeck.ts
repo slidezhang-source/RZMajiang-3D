@@ -66,7 +66,7 @@ export class MachineDeck {
     );
     intake.position.y = -0.64;
 
-    // A narrow sloped lip casts a shadow into the opening while the disc is lowered.
+    // A narrow sloped lip casts a shadow into the opening under the raised plate.
     const outer = INTAKE_HALF_WIDTH;
     const inner = outer - 0.17;
     const rim = new THREE.BufferGeometry();
@@ -91,11 +91,11 @@ export class MachineDeck {
     plate.position.y = -0.07;
     plate.castShadow = true;
     this.center.add(console);
-    this.update(0, 0, false, 0);
+    this.update(0, 0, false);
   }
 
-  update(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
-    this.center.position.y = plateOffset + vibration;
+  update(plateOffset: number, wallRise: number, slotsOpen: boolean) {
+    this.center.position.y = plateOffset;
     const y = slotsOpen ? -WALL_LIFT_DEPTH * (1 - wallRise) : 0;
     for (const platform of this.wallPlatforms) platform.position.y = y - 0.05;
   }
