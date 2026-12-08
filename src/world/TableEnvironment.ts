@@ -296,10 +296,8 @@ export class TableEnvironment {
     this.group.add(this.machineDeck.group);
   }
 
-  moveMachine(plateOffset: number, wallRise: number, slotsOpen: boolean, vibration: number) {
-    this.group.position.x = vibration;
-    this.group.position.y = vibration * 0.45;
-    this.machineDeck?.update(plateOffset, wallRise, slotsOpen, vibration * 0.6);
+  moveMachine(plateOffset: number, wallRise: number, slotsOpen: boolean) {
+    this.machineDeck?.update(plateOffset, wallRise, slotsOpen);
   }
 
   endMachineShuffle() {
@@ -307,7 +305,6 @@ export class TableEnvironment {
     this.group.add(this.playingCenter);
     this.machineDeck.dispose();
     this.machineDeck = null;
-    this.group.position.set(0, 0, 0);
     this.felt.visible = true;
   }
 

@@ -360,7 +360,7 @@ export class MahjongWorld {
 
   setTileSize(size: TileSizeMode): void {
     this.tileSize = size;
-    this.refreshCameraTargets();
+    if (!this.machineActive) this.refreshCameraTargets();
   }
 
   private refreshCameraTargets(): void {
@@ -420,19 +420,10 @@ export class MahjongWorld {
     this.stopMachineSound = this.audio.playShuffleMachine(timing, mix);
     const smooth = THREE.MathUtils.smoothstep;
     this.tilePool.shuffle(wall, this.clock.getElapsedTime(), timing, (t, rise, slotsOpen) => {
-      const drop = smooth(t, timing.plateLowerStart, timing.plateLowerEnd)
-        * (1 - smooth(t, timing.plateCloseStart, timing.plateCloseEnd));
-      const rumble = mix
-        ? smooth(t, timing.rumbleStart, timing.rumbleStart + 0.18)
-          * (1 - smooth(t, timing.liftStart - 0.25, timing.liftStart))
-        : 0;
-      const settle = smooth(t, timing.liftEnd - 0.035, timing.liftEnd)
-        * (1 - smooth(t, timing.liftEnd, timing.liftEnd + 0.2));
-      const vibration = Math.sin(t * 79) * (0.014 * rumble + 0.004 * settle);
       const raise = smooth(t, 0, timing.plateRaiseEnd);
-      const plateOffset = 0.35 * raise * (1 - smooth(t, timing.plateLowerStart, timing.plateLowerEnd))
-        - 0.68 * drop;
-      this.tableEnv.moveMachine(plateOffset, rise, slotsOpen, vibration);
+      const close = smooth(t, timing.plateCloseStart, timing.plateCloseEnd);
+      const plateOffset = 0.62 * raise * (1 - close);
+      this.tableEnv.moveMachine(plateOffset, rise, slotsOpen);
     }, () => {
       this.tableEnv.endMachineShuffle();
       this.stopMachineSound?.();
