@@ -25,6 +25,7 @@ export class TableEnvironment {
   private readonly turnBars: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
   private readonly seaRings: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
   private seaActive = false;
+  decorationsMoving = false;
   private lastSignature = '';
 
   constructor() {
@@ -233,6 +234,7 @@ export class TableEnvironment {
   }): void {
     const { wallRemaining, activeSide, statusLabel, seaActive, dealerSide } = params;
     this.seaActive = seaActive;
+    this.decorationsMoving = seaActive || activeSide !== null;
 
     const sig = `${wallRemaining}|${activeSide}|${statusLabel}|${seaActive}|${dealerSide}`;
     if (sig === this.lastSignature) return;

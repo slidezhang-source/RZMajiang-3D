@@ -20,15 +20,15 @@ export class RoundedTileFactory {
   private readonly dimmedFrontMatCache = new Map<string, THREE.MeshLambertMaterial>();
   private readonly materialArrayCache = new Map<string, THREE.Material[]>();
 
-  constructor() {
+  constructor(private readonly onTextureReady?: () => void) {
     this.geometry = new RoundedBoxGeometry(TILE_W, TILE_H, TILE_D, 3, 0.046);
-    // 修正 RoundedBoxGeometry 转非索引顶点后的 6 面材质分组计数
+    // 四个连续侧面共享一次绘制，保留正背面的材质索引供鸡牌和预览使用。
     const posCount = this.geometry.attributes.position.count;
     const vertsPerFace = Math.floor(posCount / 6);
     this.geometry.clearGroups();
-    for (let side = 0; side < 6; side++) {
-      this.geometry.addGroup(side * vertsPerFace, vertsPerFace, side);
-    }
+    this.geometry.addGroup(0, vertsPerFace * 4, 0);
+    this.geometry.addGroup(vertsPerFace * 4, vertsPerFace, 4);
+    this.geometry.addGroup(vertsPerFace * 5, vertsPerFace, 5);
 
     this.sideMaterial = new THREE.MeshStandardMaterial({
       color: 0xf5efe0,
@@ -86,6 +86,7 @@ export class RoundedTileFactory {
       drawBase();
       ctx.drawImage(img, 14, 16, 228, 320);
       tex.needsUpdate = true;
+      this.onTextureReady?.();
     };
 
     return tex;
@@ -129,6 +130,7 @@ export class RoundedTileFactory {
       // 留出圆角边距，避免花色图案拉伸到倒角侧面
       ctx.drawImage(img, 24, 26, 208, 288);
       tex.needsUpdate = true;
+      this.onTextureReady?.();
     };
 
     const base = `${import.meta.env.BASE_URL}tiles/mahjong_tiles/${key}`;

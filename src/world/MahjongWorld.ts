@@ -85,12 +85,21 @@ export class MahjongWorld {
 
   private rafId = 0;
   private disposed = false;
+  private idleTimer = 0;
+  private nextFrameAt = 0;
+  private lastFrameAt = 0;
+  private wasAnimating = false;
+  private warmedSpotlight = false;
+  private readonly adaptiveResolution = window.matchMedia('(pointer: coarse)').matches;
+  private qualitySampleMs = 0;
+  private slowFrameMs = 0;
+  private smoothWindows = 0;
 
   constructor(
     private readonly container: HTMLElement,
     private readonly callbacks: MahjongWorldCallbacks,
   ) {
-    this.tilePool = new PhysicalTilePool(this.audio);
+    this.tilePool = new PhysicalTilePool(this.audio, this.requestFrame);
 
     this.scene.background = new THREE.Color(0x091c19);
     this.scene.fog = new THREE.FogExp2(0x091c19, 0.016);
@@ -106,6 +115,8 @@ export class MahjongWorld {
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -126,7 +137,7 @@ export class MahjongWorld {
     this.scene.add(this.tilePool.group, this.baoTingLight.group);
 
     this.bindEvents();
-    this.loop();
+    this.requestFrame();
   }
 
   private setupLights(): void {
@@ -162,6 +173,8 @@ export class MahjongWorld {
     window.addEventListener('pointerdown', this.audio.unlock, { passive: true });
     window.addEventListener('keydown', this.audio.unlock, { passive: true });
     window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.controls.addEventListener('change', this.requestFrame);
 
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerleave', this.onPointerLeave);
@@ -178,6 +191,7 @@ export class MahjongWorld {
     this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.requestFrame();
   };
 
   private updatePointerCoords(clientX: number, clientY: number): void {
@@ -208,6 +222,7 @@ export class MahjongWorld {
         this.dragState.moved = true;
       }
       if (this.dragState.moved) {
+        this.requestFrame();
         this.dragState.offsetWorld.set(dx * 0.011, 0, dy * 0.013);
       }
       return;
@@ -218,6 +233,7 @@ export class MahjongWorld {
     const nextCard = picked?.desc.interaction?.card ?? null;
     const nextKey = nextCard ? `${nextCard.suit}${nextCard.rank}-${nextIdx}` : null;
 
+    if (nextIdx !== this.hoveredHandIndex) this.requestFrame();
     this.hoveredHandIndex = nextIdx;
     this.renderer.domElement.style.cursor =
       picked?.desc.interaction?.canPlay ? 'pointer' : 'default';
@@ -230,6 +246,7 @@ export class MahjongWorld {
 
   private onPointerLeave = (): void => {
     if (this.dragState) return;
+    this.requestFrame();
     this.pointer.set(-99, -99);
     this.hoveredHandIndex = null;
     this.renderer.domElement.style.cursor = 'default';
@@ -261,6 +278,7 @@ export class MahjongWorld {
 
   private onPointerUp = (e: PointerEvent): void => {
     if (!this.dragState || e.pointerId !== this.dragState.pointerId) return;
+    this.requestFrame();
     const drag = this.dragState;
     this.dragState = null;
 
@@ -297,6 +315,7 @@ export class MahjongWorld {
 
   private onClick = (e: MouseEvent): void => {
     if (performance.now() < this.suppressClickUntil) return;
+    this.requestFrame();
     this.updatePointerCoords(e.clientX, e.clientY);
     const picked = this.pickHandDescriptor();
     const meta = picked?.desc.interaction;
@@ -327,6 +346,7 @@ export class MahjongWorld {
   startAction(side: TableSide, card: Card) {
     const pieces=this.pieces??=createActionPieces(this.tilePool.factory);
     this.scene.add(pieces.group);
+    this.requestFrame();
     pieces.setCard(card);
     const angle=SIDE_ROTATIONS[side];
     pieces.group.position.set(Math.sin(angle)*3.4,0.72,Math.cos(angle)*3.4);
@@ -343,12 +363,17 @@ export class MahjongWorld {
         // 碰杠使用牌池中的真实移牌，动作字在触发座位呈现。
         if(action!=='胡')for(const tile of pieces.tiles)tile.visible=false;
       },
-      close:()=>pieces.group.removeFromParent(),
+      close:()=>{
+        pieces.group.removeFromParent();
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestFrame();
+      },
     };
   }
 
   setCameraMode(mode: CameraViewMode): void {
     if (this.machineActive) return;
+    this.requestFrame();
     this.cameraMode = mode;
     this.tilePool.setTopView(mode === 'top');
     this.refreshCameraTargets();
@@ -361,6 +386,7 @@ export class MahjongWorld {
   }
 
   setTileSize(size: TileSizeMode): void {
+    this.requestFrame();
     this.tileSize = size;
     if (!this.machineActive) this.refreshCameraTargets();
   }
@@ -435,6 +461,7 @@ export class MahjongWorld {
 
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
     if (this.machineActive) return;
+    this.requestFrame();
     this.machineActive = true;
     this.baoTingLight.setCue(null, this.clock.elapsedTime);
     this.controls.enabled = false;
@@ -502,18 +529,80 @@ export class MahjongWorld {
       tileSize: this.tileSize,
       elapsed,
     });
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestFrame();
+    // Lighting variants depend on the number of visible lights. Start compiling
+    // once real face materials exist, then immediately restore the current cue.
+    if (!this.warmedSpotlight && params.descriptors.some(tile => tile.card)) {
+      this.warmedSpotlight = true;
+      const group = this.baoTingLight.group;
+      const visible = group.visible;
+      group.visible = true;
+      try {
+        void this.renderer.compileAsync(this.scene, this.camera);
+      } finally {
+        group.visible = visible;
+      }
+    }
   }
 
-  private loop = (): void => {
-    if (this.disposed) return;
-    this.rafId = requestAnimationFrame(this.loop);
+  private requestFrame = (): void => {
+    if (this.disposed || document.hidden) return;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = 0;
+    if (!this.rafId) this.rafId = requestAnimationFrame(this.loop);
+  };
 
-    const dt = this.clock.getDelta();
-    const elapsed = this.clock.elapsedTime;
+  private onVisibilityChange = (): void => {
+    cancelAnimationFrame(this.rafId);
+    clearTimeout(this.idleTimer);
+    this.rafId = this.idleTimer = 0;
+    this.lastFrameAt = this.nextFrameAt = 0;
+    this.wasAnimating = false;
+    this.requestFrame();
+  };
+
+  // Only use consecutive active frames to judge headroom. An intentional pause
+  // while a player thinks must never reduce resolution.
+  private adjustResolution(interval: number): void {
+    if (!this.adaptiveResolution || interval <= 0) return;
+    const duration = Math.min(interval, 100);
+    this.qualitySampleMs += duration;
+    if (interval > 24) this.slowFrameMs += duration;
+    if (this.qualitySampleMs < 1500) return;
+    const slowShare = this.slowFrameMs / this.qualitySampleMs;
+    this.qualitySampleMs = this.slowFrameMs = 0;
+    const ceiling = Math.min(window.devicePixelRatio, 2);
+    const current = this.renderer.getPixelRatio();
+    this.smoothWindows = slowShare < 0.05 ? this.smoothWindows + 1 : 0;
+    let next = current;
+    if (slowShare > 0.30) next = Math.max(Math.min(ceiling, 1.25), current - 0.25);
+    else if (this.smoothWindows >= 6) next = Math.min(ceiling, current + 0.25);
+    if (next !== current) {
+      this.renderer.setPixelRatio(next);
+      this.smoothWindows = 0;
+    }
+  }
+
+  private loop = (now: number): void => {
+    this.rafId = 0;
+    if (this.disposed || document.hidden) return;
+    if (now + 1 < this.nextFrameAt) {
+      this.requestFrame();
+      return;
+    }
+    const framePeriod = 1000 / 60;
+    if (now - this.nextFrameAt >= framePeriod) this.nextFrameAt = now;
+    this.nextFrameAt += framePeriod;
+    const interval = this.lastFrameAt ? now - this.lastFrameAt : 0;
+    this.lastFrameAt = now;
+    // A newly started flight should not inherit time spent waiting for input.
+    const dt = Math.min(interval, this.wasAnimating ? 100 : framePeriod) / 1000;
+    const elapsed = this.clock.getElapsedTime();
 
     const holdCamera = this.machineActive;
     this.tableEnv.tick(elapsed);
-    this.baoTingLight.tick(elapsed);
+    const spotlightMoving = this.baoTingLight.tick(elapsed);
     this.tilePool.tick(dt, elapsed, {
       hoveredHandIndex: this.hoveredHandIndex,
       touchSelectedHandIndex: this.touchSelectedHandIndex,
@@ -522,18 +611,33 @@ export class MahjongWorld {
       tileSize: this.tileSize,
     });
 
+    let cameraMoving = false;
     if (!holdCamera) {
       if (this.cameraMode !== 'free') {
+        cameraMoving = this.camera.position.distanceToSquared(this.desiredCamPos) > 1e-7 ||
+          this.controls.target.distanceToSquared(this.desiredTarget) > 1e-7;
         const camLerp = 1 - Math.exp(-6.5 * Math.min(dt, 0.05));
         this.camera.position.lerp(this.desiredCamPos, camLerp);
         this.controls.target.lerp(this.desiredTarget, camLerp);
         this.camera.lookAt(this.controls.target);
       } else {
-        this.controls.update();
+        cameraMoving = this.controls.update();
       }
     }
 
+    const action = this.pieces?.group.parent === this.scene;
+    if (this.tilePool.tilesMoving || holdCamera || (action && this.pieces?.tiles.some(tile => tile.visible))) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.render(this.scene, this.camera);
+    const animating = this.tilePool.tilesMoving || holdCamera || action || spotlightMoving || cameraMoving;
+    if (animating) {
+      if (this.wasAnimating) this.adjustResolution(interval);
+      this.requestFrame();
+    } else if (this.tableEnv.decorationsMoving || this.tilePool.decorationsMoving) {
+      this.idleTimer = window.setTimeout(this.requestFrame, 50);
+    }
+    this.wasAnimating = animating;
   };
 
   dispose(): void {
@@ -541,6 +645,9 @@ export class MahjongWorld {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('pointerdown', this.audio.unlock);
     window.removeEventListener('keydown', this.audio.unlock);
+    clearTimeout(this.idleTimer);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.controls.removeEventListener('change', this.requestFrame);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerup', this.onPointerUp);
     this.stopMachineSound?.();

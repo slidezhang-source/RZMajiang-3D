@@ -86,13 +86,14 @@ export class BaoTingSpotlight {
   }
 
   tick(elapsed: number) {
-    if (!this.cue) return;
+    if (!this.cue) return false;
     const t = elapsed - this.started;
     const smooth = THREE.MathUtils.smoothstep;
     const strength = smooth(t, 0, 0.16) * (1 - smooth(t, this.cue.duration - 0.3, this.cue.duration));
     this.group.visible = strength > 0;
     this.light.intensity = 69 * strength;
     this.beam.material.uniforms.strength.value = 0.19 * strength;
+    return t < this.cue.duration;
   }
 
   dispose() {
