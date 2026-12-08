@@ -84,6 +84,7 @@ export default function Mahjong3DTable() {
 
   const [shuffling, setShuffling] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsButtonRef = useRef<HTMLButtonElement>(null);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
   const [tileSize, setTileSize] = useState<TileSizeMode>(() => {
     try {
@@ -110,6 +111,11 @@ export default function Mahjong3DTable() {
     setOpenPopup((cur) => (cur === popup ? null : popup));
   }, []);
   const closePopup = useCallback(() => setOpenPopup(null), []);
+  const toolsExpanded = toolsOpen || openPopup === 'snapshot' || openPopup === 'log';
+  const closeTools = useCallback(() => {
+    setToolsOpen(false);
+    setOpenPopup((cur) => (cur === 'snapshot' || cur === 'log' ? null : cur));
+  }, []);
 
   // 报听三步门控选择状态
   const [baoTingChoice, setBaoTingChoice] = useState<{
@@ -181,6 +187,7 @@ export default function Mahjong3DTable() {
   useEffect(() => {
     if (state.phase === 'idle') {
       setOpenPopup(null);
+      setToolsOpen(false);
       setCameraMode('play');
     }
   }, [state.phase]);
@@ -188,19 +195,18 @@ export default function Mahjong3DTable() {
   // ESC 关闭轻量弹层
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        (openPopup === 'snapshot' ||
-          openPopup === 'log' ||
-          openPopup === 'ting' ||
-          openPopup === 'debug')
-      ) {
+      if (e.key !== 'Escape') return;
+      if (openPopup === 'snapshot' || openPopup === 'log' || openPopup === 'ting' || openPopup === 'debug') {
         setOpenPopup(null);
+      }
+      if (toolsOpen && !openPopup) {
+        closeTools();
+        toolsButtonRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openPopup]);
+  }, [openPopup, toolsOpen, closeTools]);
 
   // 108 实体麻将牌持久化追踪器与 Three.js 世界挂载
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -449,124 +455,134 @@ export default function Mahjong3DTable() {
 
         {/* 顶部工具与 3D 机位控制栏 */}
         <header className="rz3d-topbar">
-          <div className="rz3d-topbar-left">
-            <TableTool
-              aria-haspopup="dialog"
-              aria-expanded={openPopup === 'settings'}
-              onClick={() => togglePopup('settings')}
-            >
-              设置
-            </TableTool>
-            <div className="rz3d-brand-group">
-              <span className="rz3d-badge-3d">3D</span>
-              <span className="rz3d-brand-title">黔中牌室</span>
-              <span className="rz3d-mode-tag">单机练习 · {modeTitle}</span>
-            </div>
-          </div>
-
-          <div className="rz3d-topbar-center" role="group" aria-label="3D 视角切换">
-            <div className="rz3d-cam-group">
-              {(
-                [
-                  ['play', '实战视角'],
-                  ['top', '茶室俯视'],
-                  ['free', '自由观赏'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={`rz3d-cam-btn ${cameraMode === mode ? 'is-active' : ''}`}
-                  onClick={() => setCameraMode(mode)}
-                >
-                  {label.slice(0, 2)}<span className="rz3d-view-suffix">{label.slice(2)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="rz3d-tools-toggle">
-            <TableTool aria-expanded={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>
-              {toolsOpen ? '收起' : '工具'}
-            </TableTool>
-          </div>
-          <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具"
-            data-open={toolsOpen || openPopup === 'snapshot' || openPopup === 'log'}
-            onClick={(event) => {
-              if ((event.target as HTMLElement).closest('button')) setToolsOpen(false);
-            }}
-            onChange={() => setToolsOpen(false)}
+          {toolsExpanded && <div className="rz3d-tools-backdrop" aria-hidden="true" onClick={closeTools} />}
+          <button
+            className="rz3d-tools-toggle"
+            type="button"
+            ref={toolsButtonRef}
+            aria-expanded={toolsExpanded}
+            aria-controls="rz3d-table-toolbar"
+            onClick={() => toolsExpanded ? closeTools() : setToolsOpen(true)}
           >
-            <TableTool
-              type="button"
-              disabled={!interaction.canDebugSwap}
-              aria-pressed={debugSwapEnabled}
-              title={
-                interaction.canDebugSwap
-                  ? '单机调试：将手牌与牌墙中的牌交换'
-                  : '只可在自己的出牌阶段使用'
-              }
-              onClick={() => {
-                setDebugSwapEnabled((cur) => {
-                  const next = !cur;
-                  if (next) setDebugWallCards(getDebugWallCards());
-                  else setDebugReplaceIndex(null);
-                  setDebugSwapError(null);
-                  return next;
-                });
-              }}
-            >
-              搓牌
-            </TableTool>
-
-            <TableTool
-              aria-label="打开规则速查"
-              aria-haspopup="dialog"
-              aria-expanded={openPopup === 'guide'}
-              onClick={(e) => {
-                setGuideTrigger(e.currentTarget);
-                togglePopup('guide');
-              }}
-            >
-              规则
-            </TableTool>
-
-            <div className="rz3d-popup-anchor" data-table-popup="snapshot">
+            工具 <span className="rz3d-tools-chevron" aria-hidden="true" />
+          </button>
+          <div className="rz3d-toolbar-controls" id="rz3d-table-toolbar" data-open={toolsExpanded}>
+            <div className="rz3d-topbar-left">
               <TableTool
-                aria-expanded={openPopup === 'snapshot'}
-                onClick={() => togglePopup('snapshot')}
+                aria-haspopup="dialog"
+                aria-expanded={openPopup === 'settings'}
+                onClick={() => togglePopup('settings')}
               >
-                牌局快照
+                设置
               </TableTool>
-              <SnapshotPanel
-                snapshots={state.snapshots}
-                playerId={state.selfPlayerId}
-                open={openPopup === 'snapshot'}
-              />
+              <div className="rz3d-brand-group">
+                <span className="rz3d-badge-3d">3D</span>
+                <span className="rz3d-brand-title">黔中牌室</span>
+                <span className="rz3d-mode-tag">单机练习 · {modeTitle}</span>
+              </div>
             </div>
 
-            <LogPanel
-              entries={state.logEntries}
-              expanded={openPopup === 'log'}
-              onToggle={() => togglePopup('log')}
-            />
+            <div className="rz3d-topbar-center" role="group" aria-label="3D 视角切换">
+              <div className="rz3d-cam-group">
+                {(
+                  [
+                    ['play', '实战视角'],
+                    ['top', '茶室俯视'],
+                    ['free', '自由观赏'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`rz3d-cam-btn ${cameraMode === mode ? 'is-active' : ''}`}
+                    aria-pressed={cameraMode === mode}
+                    onClick={() => {
+                      setCameraMode(mode);
+                      if (toolsExpanded) {
+                        closeTools();
+                        toolsButtonRef.current?.focus();
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            <TableTool as="label">
-              <span>牌面</span>
-              <select
-                aria-label="牌面大小"
-                className="rz3d-tilesize-select"
-                value={tileSize}
-                onChange={(e) => setTileSize(e.target.value as TileSizeMode)}
+            <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具">
+              <TableTool
+                type="button"
+                disabled={!interaction.canDebugSwap}
+                aria-pressed={debugSwapEnabled}
+                title={
+                  interaction.canDebugSwap
+                    ? '单机调试：将手牌与牌墙中的牌交换'
+                    : '只可在自己的出牌阶段使用'
+                }
+                onClick={() => {
+                  closeTools();
+                  setDebugSwapEnabled((cur) => {
+                    const next = !cur;
+                    if (next) setDebugWallCards(getDebugWallCards());
+                    else setDebugReplaceIndex(null);
+                    setDebugSwapError(null);
+                    return next;
+                  });
+                }}
               >
-                <option value="standard">标准</option>
-                <option value="large">大号</option>
-              </select>
-            </TableTool>
+                搓牌
+              </TableTool>
 
-            <TableTool data-tone="danger" onClick={() => togglePopup('exit')}>
-              退出
-            </TableTool>
+              <TableTool
+                aria-label="打开规则速查"
+                aria-haspopup="dialog"
+                aria-expanded={openPopup === 'guide'}
+                onClick={(e) => {
+                  setGuideTrigger(e.currentTarget);
+                  togglePopup('guide');
+                }}
+              >
+                规则
+              </TableTool>
+
+              <div className="rz3d-popup-anchor" data-table-popup="snapshot">
+                <TableTool
+                  aria-expanded={openPopup === 'snapshot'}
+                  onClick={() => togglePopup('snapshot')}
+                >
+                  牌局快照
+                </TableTool>
+                <SnapshotPanel
+                  snapshots={state.snapshots}
+                  playerId={state.selfPlayerId}
+                  open={openPopup === 'snapshot'}
+                />
+              </div>
+
+              <LogPanel
+                entries={state.logEntries}
+                expanded={openPopup === 'log'}
+                onToggle={() => togglePopup('log')}
+              />
+
+              <TableTool as="label">
+                <span>牌面</span>
+                <select
+                  aria-label="牌面大小"
+                  className="rz3d-tilesize-select"
+                  value={tileSize}
+                  onChange={(e) => setTileSize(e.target.value as TileSizeMode)}
+                >
+                  <option value="standard">标准</option>
+                  <option value="large">大号</option>
+                </select>
+              </TableTool>
+
+              <TableTool data-tone="danger" onClick={() => togglePopup('exit')}>
+                退出
+              </TableTool>
+            </div>
           </div>
         </header>
 

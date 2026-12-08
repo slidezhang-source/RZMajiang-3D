@@ -375,28 +375,60 @@ export class MahjongWorld {
     this.camera.clearViewOffset();
     if (this.cameraMode === 'free') return;
 
-    // 投影牌桌边界，给上下 HUD 留白，再把可见范围居中。
+    // 小屏优先取景四家的手牌和副露区，把空桌角让给牌面。
+    const style = getComputedStyle(this.container);
+    const compact = style.getPropertyValue('--rz3d-compact').trim() === '1';
+    const safe = (edge: string) => parseFloat(style.getPropertyValue(`--rz3d-safe-${edge}`)) || 0;
     const view = this.camera.clone();
     view.position.copy(this.desiredCamPos);
     view.lookAt(this.desiredTarget);
     view.updateMatrixWorld();
     const bounds = new THREE.Box3();
-    for (const x of [-5.65, 5.65]) {
-      for (const z of [-5.65, 5.65]) {
-        for (const y of [0, 0.9]) {
-          bounds.expandByPoint(new THREE.Vector3(x, y, z).project(view));
+    if (compact) {
+      for (const [side, angle] of Object.values(SIDE_ROTATIONS).entries()) {
+        const sin = Math.sin(angle);
+        const cos = Math.cos(angle);
+        const self = side === 0;
+        const projectArea = (xRange: number[], zRange: number[], height: number) => {
+          for (const x of xRange) {
+            for (const z of zRange) {
+              for (const y of [0, height]) {
+                bounds.expandByPoint(new THREE.Vector3(x * cos + z * sin, y, z * cos - x * sin).project(view));
+              }
+            }
+          }
+        };
+        projectArea(self ? [-3.7, 4.25] : [-3.6, 3.8],
+          self ? [4.82, 5.58] : [4.6, 5.34], self ? 1.05 : 0.72);
+        projectArea([-2.4, 4.55], self ? [4.65, 5.36] : [4.52, 5.22], 0.64);
+      }
+    } else {
+      for (const x of [-5.65, 5.65]) {
+        for (const z of [-5.65, 5.65]) {
+          for (const y of [0, 0.9]) {
+            bounds.expandByPoint(new THREE.Vector3(x, y, z).project(view));
+          }
         }
       }
     }
+
     const h = this.container.clientHeight || window.innerHeight;
     const w = h * view.aspect;
-    const top = Math.min(100, h * 0.23);
-    const bottom = Math.min(60, h * 0.14);
+    const portrait = view.aspect <= 1.5;
+    const top = compact ? (portrait ? 76 : 33) + safe('top') : Math.min(100, h * 0.23);
+    const bottom = compact ? (portrait ? 62 : 43) + safe('bottom') : Math.min(60, h * 0.14);
+    const left = compact ? safe('left') + 8 : w * 0.01;
+    const right = compact ? safe('right') + 8 : w * 0.01;
     const size = bounds.getSize(new THREE.Vector3());
-    const zoom = Math.min(1.96 / size.x, 2 * (h - top - bottom) / h / size.y);
+    const zoom = Math.min(
+      2 * Math.max(1, w - left - right) / w / size.x,
+      2 * Math.max(1, h - top - bottom) / h / size.y,
+    );
     this.camera.zoom = zoom;
-    const centerY = (bounds.min.y + bounds.max.y) / 2;
-    this.camera.setViewOffset(w, h, 0, (bottom - top - centerY * zoom * h) / 2, w, h);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const offsetX = (center.x * zoom * w + right - left) / 2;
+    const offsetY = (bottom - top - center.y * zoom * h) / 2;
+    this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
   }
 
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
