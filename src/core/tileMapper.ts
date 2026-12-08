@@ -445,41 +445,10 @@ export class TileIdentityTracker {
       });
     }
 
-    // --- 4. 结算翻牌鸡实体牌（从牌墙末端翻开展示） ---
-    const flippedCard = state.settlement?.flippedCard ?? null;
-    const isShowingFanJi =
-      Boolean(flippedCard) &&
-      (state.gameEffects.some((e) => e.kind === 'fan_ji' || e.kind === 'catch_ji') ||
-        showChickenHighlights ||
-        hasSettlement);
-
-    if (isShowingFanJi && flippedCard) {
-      drafts.push({
-        matchSig: `fanji-${cardKey(flippedCard)}`,
-        visible: true,
-        card: flippedCard,
-        faceDown: false,
-        zone: 'fan_ji_flip',
-        side: 2,
-        playerId: null,
-        slotIndex: 0,
-        subIndex: 0,
-        groupTotal: 1,
-        highlight: state.settlement?.jinJiEnabled !== false &&
-          state.settlement?.fanPaiJiCards?.some((f) =>
-            state.settlement?.changJiCards?.some((c) => cardEq(c, f)),
-          )
-          ? 'chicken_gold'
-          : 'chicken_fan',
-      });
-    }
-
-    // --- 5. 四边双层 3D 牌墙 ---
+    // --- 4. 四边双层 3D 牌墙 ---
+    // 翻鸡仪式已恢复为原版 2D FanJiSequence 弹窗，此处不再从牌墙抽出一张悬停在桌面中央
     const totalDeckSize = (state.gameRules?.allowedSuits.length ?? 3) * 36;
-    const wallCount = Math.max(
-      0,
-      Math.min(totalDeckSize, state.wallRemaining - (isShowingFanJi ? 1 : 0)),
-    );
+    const wallCount = Math.max(0, Math.min(totalDeckSize, state.wallRemaining));
     drafts.push(...this.wallDrafts(totalDeckSize, wallCount, interaction.seaActive));
     return this.assignUids(drafts);
   }
@@ -580,6 +549,38 @@ export class TileIdentityTracker {
       bind(i,releasedPrev.find(p=>!usedUids.has(p.uid)&&p.zone==='hand'&&p.playerId===d.playerId&&(!p.card||!d.card||cardEq(p.card,d.card))));
     });
 
+    // Pass 1.5: 同家手牌就地保留（修复结算推倒/亮牌或重排时，各家手牌跨座位/跨牌河乱飞）
+    const pickClosestHand = (
+      draft: LogicalTileDraft,
+      predicate: (p: PhysicalTileDescriptor) => boolean,
+    ): PhysicalTileDescriptor | undefined => {
+      let best: PhysicalTileDescriptor | undefined;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const p of releasedPrev) {
+        if (usedUids.has(p.uid) || p.zone !== 'hand' || p.playerId !== draft.playerId || !predicate(p)) {
+          continue;
+        }
+        const dist = Math.abs(p.slotIndex - draft.slotIndex);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = p;
+        }
+      }
+      return best;
+    };
+    drafts.forEach((draft, idx) => {
+      if (assigned[idx] || draft.zone !== 'hand' || !draft.card) return;
+      bind(idx, pickClosestHand(draft, (p) => p.card !== null && cardEq(p.card, draft.card!)));
+    });
+    drafts.forEach((draft, idx) => {
+      if (assigned[idx] || draft.zone !== 'hand') return;
+      bind(idx, pickClosestHand(draft, (p) => p.slotIndex === draft.slotIndex));
+    });
+    drafts.forEach((draft, idx) => {
+      if (assigned[idx] || draft.zone !== 'hand') return;
+      bind(idx, pickClosestHand(draft, () => true));
+    });
+
     // Pass 2: 同牌面跨区迁移匹配（如：手牌打出飞入焦点/牌河、焦点牌滑入碰杠区、换三张归位）
     drafts.forEach((draft, idx) => {
       if (assigned[idx] || !draft.card) return;
@@ -591,9 +592,7 @@ export class TileIdentityTracker {
           cardKey(p.card) === targetKey &&
           (p.playerId === draft.playerId ||
             p.zone === 'pending_discard' ||
-            p.zone === 'river' ||
-            draft.zone === 'meld_peng' ||
-            draft.zone === 'meld_gang'),
+            ((draft.zone === 'meld_peng' || draft.zone === 'meld_gang') && p.zone === 'river')),
       );
       if (matchIdx >= 0) {
         const picked = releasedPrev[matchIdx];
@@ -602,12 +601,12 @@ export class TileIdentityTracker {
       }
     });
 
-    // Pass 3: 牌墙抓牌 / 发牌飞行匹配（牌墙消失的牌飞入新摸手牌或翻鸡位）
+    // Pass 3: 牌墙抓牌 / 发牌飞行匹配（牌墙消失的牌飞入新摸手牌或换牌过场）
     const releasedWall = releasedPrev.filter((p) => !usedUids.has(p.uid) && p.zone === 'wall');
     drafts.forEach((draft, idx) => {
       if (assigned[idx]) return;
       if (
-        (draft.zone === 'hand' || draft.zone === 'fan_ji_flip' || draft.zone === 'exchange_out') &&
+        (draft.zone === 'hand' || draft.zone === 'exchange_out') &&
         releasedWall.length > 0
       ) {
         const picked = releasedWall.pop()!;
