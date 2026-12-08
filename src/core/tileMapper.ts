@@ -412,7 +412,9 @@ export class TileIdentityTracker {
 
       // --- 3. 牌河与待响应焦点牌 ---
       const hasPendingFromThisPlayer =
-        state.pendingDiscard?.playerId === player.id && !hasSettlement;
+        state.pendingDiscard?.playerId === player.id &&
+        state.pendingDiscard.status === 'waiting' &&
+        !hasSettlement;
 
       player.discards.forEach((card, dIdx) => {
         const isPendingFocus =

@@ -17,9 +17,15 @@ RUNTIME_DIR="${MAHJONG_3D_RUNTIME_DIR:-$PROJECT_DIR/.runtime}"
 LOG_DIR="$RUNTIME_DIR/logs"
 WEB_PID_FILE="$RUNTIME_DIR/web.pid"
 WEB_LOG="$LOG_DIR/web.log"
+ONLINE_PID_FILE="$RUNTIME_DIR/online.pid"
+ONLINE_LOG="$LOG_DIR/online.log"
 
 WEB_HOST="${MAHJONG_3D_HOST:-0.0.0.0}"
 WEB_PORT="${MAHJONG_3D_PORT:-5993}"
+ONLINE_HOST="${MAHJONG_ONLINE_HOST:-127.0.0.1}"
+ONLINE_PORT="${MAHJONG_ONLINE_PORT:-8788}"
+START_ONLINE_SERVER="${MAHJONG_START_ONLINE_SERVER:-1}"
+ONLINE_TARGET="${MAHJONG_ONLINE_CLIENT_TARGET:-http://127.0.0.1:${ONLINE_PORT}}"
 AGENT_TARGET="${MAHJONG_AGENT_CLIENT_TARGET:-http://127.0.0.1:8787}"
 
 info() {
@@ -89,7 +95,7 @@ build_application() {
   if [[ ! -f "$PROJECT_DIR/public/tiles/mahjong_tiles/back.png" ]]; then
     (cd "$PROJECT_DIR" && node scripts/sync-rz-assets.mjs)
   fi
-  info "执行 TypeScript 类型检查与前端生产构建…"
+  info "执行 TypeScript 类型检查、3D 前端生产构建与联机服务端打包…"
   (cd "$PROJECT_DIR" && npm run build)
 }
 
@@ -101,7 +107,7 @@ assert_build_freshness() {
   fi
 
   local cfg
-  for cfg in "$PROJECT_DIR/package.json" "$PROJECT_DIR/tsconfig.json" "$PROJECT_DIR/vite.config.ts"; do
+  for cfg in "$PROJECT_DIR/package.json" "$PROJECT_DIR/tsconfig.json" "$PROJECT_DIR/vite.config.ts" "$PROJECT_DIR/scripts/build-online-server.mjs"; do
     if [[ -f "$cfg" && "$cfg" -nt "$PROJECT_DIR/dist/index.html" ]]; then
       fail "构建配置已更新（${cfg#$PROJECT_DIR/}），请运行 ./deploy.sh restart 或 ./deploy.sh deploy。"
     fi
@@ -221,8 +227,40 @@ stop_process() {
   rm -f "$pid_file"
 }
 
+assert_online_runtime() {
+  local name="$1"
+  local url="$2"
+  local expected_commit="$3"
+  local expected_pid="${4:-}"
+  local health
+
+  if ! health="$(curl --silent --fail --max-time 5 "$url")"; then
+    info "$name 无法读取健康检查接口：$url"
+    return 1
+  fi
+
+  node -e '
+    const health = JSON.parse(process.argv[1]);
+    const expectedCommit = process.argv[2];
+    const expectedPid = process.argv[3];
+    if (health.service !== "rzmajiang-online") {
+      throw new Error(`目标端口运行的不是 rzmajiang-online（service=${health.service ?? "缺失"}）`);
+    }
+    if (health.protocolVersion !== 2 || !Array.isArray(health.supportedCommands) || !health.supportedCommands.includes("add_bot")) {
+      throw new Error("联机服务端协议版本或命令集不兼容（需要 protocolVersion=2）");
+    }
+    if (expectedCommit !== "unknown" && health.buildCommit !== expectedCommit) {
+      throw new Error(`联机服务运行版本 ${health.buildCommit ?? "unknown"} 与当前构建 ${expectedCommit} 不一致`);
+    }
+    if (expectedPid && Number(health.pid) !== Number(expectedPid)) {
+      throw new Error(`联机服务 PID ${health.pid ?? "unknown"} 与当前启动进程 ${expectedPid} 不一致`);
+    }
+  ' "$health" "$expected_commit" "$expected_pid"
+}
+
 stop_application() {
   stop_process "3D Web 服务" "$WEB_PID_FILE"
+  stop_process "联机 WebSocket 服务" "$ONLINE_PID_FILE"
   info "服务已停止。"
 }
 
@@ -230,6 +268,7 @@ start_application() {
   check_prerequisites
 
   [[ -f "$PROJECT_DIR/dist/index.html" ]] || fail "前端尚未构建，请先运行 ./deploy.sh deploy 或 ./deploy.sh build。"
+  [[ -f "$PROJECT_DIR/dist-server/online-server.mjs" ]] || fail "联机服务端尚未构建，请先运行 ./deploy.sh deploy 或 ./deploy.sh build。"
   [[ -f "$PROJECT_DIR/dist/tiles/mahjong_tiles/back.png" ]] || fail "dist 牌图资源缺失，请先运行 ./deploy.sh build。"
   [[ -x "$PROJECT_DIR/node_modules/.bin/vite" ]] || fail "依赖未安装，请先运行 ./deploy.sh deploy。"
   assert_build_freshness
@@ -238,10 +277,37 @@ start_application() {
   build_commit="$(get_build_commit)"
 
   mkdir -p "$LOG_DIR"
-  touch "$WEB_LOG"
+  touch "$WEB_LOG" "$ONLINE_LOG"
 
-  if is_running "$WEB_PID_FILE"; then
-    fail "服务已经在运行（PID $(read_pid "$WEB_PID_FILE")），请使用 ./deploy.sh restart。"
+  if is_running "$WEB_PID_FILE" || is_running "$ONLINE_PID_FILE"; then
+    fail "服务已经在运行，请使用 ./deploy.sh restart。"
+  fi
+
+  local online_pid=""
+  if [[ "$START_ONLINE_SERVER" == "1" ]]; then
+    assert_port_available "联机 WebSocket 服务" "$ONLINE_HOST" "$ONLINE_PORT" || \
+      fail "端口 ${ONLINE_PORT} 被其他残留进程占用。"
+
+    info "启动联机 WebSocket 服务（${ONLINE_HOST}:${ONLINE_PORT}）…"
+    (
+      cd "$PROJECT_DIR"
+      MAHJONG_ONLINE_HOST="$ONLINE_HOST" \
+      MAHJONG_ONLINE_PORT="$ONLINE_PORT" \
+      MAHJONG_BUILD_COMMIT="$build_commit" \
+      nohup node dist-server/online-server.mjs >>"$ONLINE_LOG" 2>&1 </dev/null &
+      printf '%s\n' "$!" >"$ONLINE_PID_FILE"
+    )
+
+    if ! wait_for_http "联机 WebSocket 服务" "http://127.0.0.1:$ONLINE_PORT/health" "$ONLINE_PID_FILE" "$ONLINE_LOG"; then
+      stop_application
+      fail "联机 WebSocket 服务未能正常启动。"
+    fi
+
+    online_pid="$(read_pid "$ONLINE_PID_FILE")" || fail "无法读取联机服务 PID。"
+    if ! assert_online_runtime "联机 WebSocket 服务" "http://127.0.0.1:$ONLINE_PORT/health" "$build_commit" "$online_pid"; then
+      stop_application
+      fail "联机服务健康检查校验失败。"
+    fi
   fi
 
   assert_port_available "3D Web 服务" "$WEB_HOST" "$WEB_PORT" || \
@@ -252,6 +318,7 @@ start_application() {
     cd "$PROJECT_DIR"
     MAHJONG_BUILD_COMMIT="$build_commit" \
     MAHJONG_AGENT_CLIENT_TARGET="$AGENT_TARGET" \
+    MAHJONG_ONLINE_CLIENT_TARGET="$ONLINE_TARGET" \
     nohup ./node_modules/.bin/vite preview \
       --host "$WEB_HOST" \
       --port "$WEB_PORT" \
@@ -269,43 +336,59 @@ start_application() {
     fail "健康检查身份或构建版本校验失败。"
   fi
 
+  if ! assert_online_runtime "Web /game-ws 代理" "http://127.0.0.1:$WEB_PORT/game-ws" "$build_commit" "$online_pid"; then
+    stop_application
+    fail "前端 /game-ws 代理未能连通联机服务，请检查 MAHJONG_ONLINE_CLIENT_TARGET。"
+  fi
+
   if ! curl --silent --fail --max-time 3 "http://127.0.0.1:$WEB_PORT/tiles/mahjong_tiles/back.png" >/dev/null; then
     stop_application
     fail "服务已启动，但麻将牌面静态贴图不可访问。"
   fi
 
-  info "部署成功！（commit: ${build_commit}，PID: $(read_pid "$WEB_PID_FILE")）"
+  info "部署成功！（commit: ${build_commit}，Web PID: $(read_pid "$WEB_PID_FILE")${online_pid:+，Online PID: $online_pid}）"
   info "本机访问：http://127.0.0.1:${WEB_PORT}"
-  info "公网/局域网：http://<服务器IP>:${WEB_PORT}"
+  info "公网/局域网：http://<服务器IP>:${WEB_PORT}（前端已内置 /game-ws 代理，仅需开放 ${WEB_PORT} 端口）"
   info "常用命令：./deploy.sh status | ./deploy.sh logs | ./deploy.sh restart | ./deploy.sh stop"
 }
 
 print_status() {
+  local ok=0
+  if [[ "$START_ONLINE_SERVER" == "1" ]]; then
+    if is_running "$ONLINE_PID_FILE"; then
+      info "联机 WebSocket 服务：运行中（PID $(read_pid "$ONLINE_PID_FILE")，监听 ${ONLINE_HOST}:${ONLINE_PORT}）"
+      curl --silent --max-time 2 "http://127.0.0.1:$ONLINE_PORT/health" && printf '\n' || true
+    else
+      info "联机 WebSocket 服务：未运行"
+      ok=1
+    fi
+  fi
+
   if is_running "$WEB_PID_FILE"; then
     info "3D Web 服务：运行中（PID $(read_pid "$WEB_PID_FILE")，监听 ${WEB_HOST}:${WEB_PORT}）"
     curl --silent --max-time 2 "http://127.0.0.1:$WEB_PORT/health" && printf '\n' || true
-    return 0
   else
     info "3D Web 服务：未运行"
-    return 1
+    ok=1
   fi
+  return "$ok"
 }
 
 show_logs() {
   mkdir -p "$LOG_DIR"
-  touch "$WEB_LOG"
-  info "持续查看日志（$WEB_LOG），按 Ctrl+C 退出。"
-  tail -n 100 -f "$WEB_LOG"
+  touch "$WEB_LOG" "$ONLINE_LOG"
+  info "持续查看日志（$WEB_LOG, $ONLINE_LOG），按 Ctrl+C 退出。"
+  tail -n 80 -f "$WEB_LOG" "$ONLINE_LOG"
 }
 
 show_help() {
   cat <<'EOF'
 用法：./deploy.sh [命令]
 
-  deploy   安装依赖、构建并重启服务到 5993 端口（默认，一键部署）
+  deploy   安装依赖、构建前后端并重启服务到 5993/8788 端口（默认，一键部署）
   restart  重新构建并重启服务
   update   拉取最新代码 + 更新上游 RZMajiang 引擎依赖后重新构建并重启
-  build    仅构建前端产物
+  build    仅构建 3D 前端与联机服务端产物
   start    直接启动已构建的服务
   stop     停止后台服务
   status   查看运行状态与健康检查结果
@@ -315,6 +398,10 @@ show_help() {
 可选环境变量（也可写入 .env.local）：
   MAHJONG_3D_HOST=0.0.0.0
   MAHJONG_3D_PORT=5993
+  MAHJONG_ONLINE_HOST=127.0.0.1
+  MAHJONG_ONLINE_PORT=8788
+  MAHJONG_START_ONLINE_SERVER=1
+  MAHJONG_ONLINE_CLIENT_TARGET=http://127.0.0.1:8788
   MAHJONG_AGENT_CLIENT_TARGET=http://127.0.0.1:8787
 EOF
 }

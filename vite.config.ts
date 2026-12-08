@@ -101,6 +101,13 @@ const agentProxy = {
     rewrite: (requestPath: string) => requestPath.replace(/^\/agent-api/, ''),
   },
 };
+const onlineProxy = {
+  '/game-ws': {
+    target: process.env.MAHJONG_ONLINE_CLIENT_TARGET || 'ws://127.0.0.1:8788',
+    ws: true,
+    changeOrigin: true,
+  },
+};
 
 export default defineConfig({
   base: './',
@@ -118,6 +125,7 @@ export default defineConfig({
     alias: {
       '@engine': path.join(rzRoot, 'Engine'),
       '@agent': path.join(rzRoot, 'Agent'),
+      '@server': path.join(rzRoot, 'Server'),
       '@rz-client': path.join(rzRoot, 'Client/src'),
     },
   },
@@ -135,13 +143,13 @@ export default defineConfig({
   server: {
     port: 5174,
     allowedHosts: true,
-    proxy: agentProxy,
+    proxy: { ...agentProxy, ...onlineProxy },
   },
   preview: {
     host: '0.0.0.0',
     port: 5993,
     strictPort: true,
     allowedHosts: true,
-    proxy: agentProxy,
+    proxy: { ...agentProxy, ...onlineProxy },
   },
 });
