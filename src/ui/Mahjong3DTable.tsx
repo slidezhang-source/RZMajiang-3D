@@ -3,11 +3,10 @@ import { cardEq, cardKey, cardName, type Card } from '@engine/types/card';
 import { validateExchangeCards } from '@engine/config/exchange';
 import { chooseExchange } from '@engine/agent/exchange';
 import { DEFAULT_AGENT_STRATEGY } from '@engine/agent/types';
-import { useGameEngine } from '@rz-client/hooks/useGameEngine';
-import { useTableVoice } from '@rz-client/hooks/useTableVoice';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 
 import GameStartPanel from '@rz-client/components/GameStartPanel';
+import OnlineLobbyPanel from '@rz-client/components/OnlineLobbyPanel';
 import TableTool from '@rz-client/components/TableTool';
 import TableSettingsDialog from '@rz-client/components/TableSettingsDialog';
 import RulesGuidePanel from '@rz-client/components/RulesGuidePanel';
@@ -32,6 +31,7 @@ import {
 } from '../core/selectors';
 import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
+import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
 import { MahjongWorld } from '../world/MahjongWorld';
 import './hud.css';
 
@@ -51,37 +51,53 @@ function signedScore(score: number): string {
 }
 
 export default function Mahjong3DTable() {
-  const engine = useGameEngine();
+  const session = useTableSession();
   const {
+    supportsOnlineMode,
+    isOnline,
+    showOnlineLobby,
     state,
-    performAction,
-    getDebugWallCards,
-    debugSwapCard,
-    requestAIHint,
+    local,
+    online,
+    room,
+    seat,
     aiHint,
-    aiDecisionConfig,
-    playerDecisionConfigs,
-    setPlayerDecisionConfig,
+    canRequestHint,
+    requestAIHint,
     trusteeshipEnabled,
     trusteeshipThinking,
     setTrusteeshipEnabled,
+    performAction,
+    dismissGameEffect,
+    scoringRules,
+    chickenRules,
+    gameRules,
+    openingExchange,
+    ruleName,
+    scoreLedger,
+    clearScoreLedger,
+    roomNames,
+    selfStrategy,
+    setOnlineSeatStrategy,
+    enterOnlineMode,
+    exitOnlineMode,
+    leaveOnlineRoom,
+  } = session;
+  const {
+    getDebugWallCards,
+    debugSwapCard,
+    aiDecisionConfig,
+    playerDecisionConfigs,
+    setPlayerDecisionConfig,
     aiActionIntervalMs,
     setAIActionIntervalMs,
     noShuffleEnabled,
     setNoShuffleEnabled,
-    scoringRules,
-    chickenRules,
-    roundRuleProfile,
-    scoreLedger,
-    clearScoreLedger,
-    dismissGameEffect,
     startNewGame,
     rematchLocalGame,
     returnToStart,
-  } = engine;
-
-  // 牌桌实录人声播报（万/条/筒 + 吃/碰/杠/胡/报听）
-  useTableVoice(state.logEntries, 'local');
+  } = local;
+  const urlRoomCode = useMemo(() => readUrlRoomCode(), []);
 
   const [shuffling, setShuffling] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -142,8 +158,8 @@ export default function Mahjong3DTable() {
 
   // 无头派生数据计算
   const interaction = useMemo(
-    () => computeInteractionDerived(state, trusteeshipEnabled, baoTingChoice, aiHint),
-    [state, trusteeshipEnabled, baoTingChoice, aiHint],
+    () => computeInteractionDerived(state, trusteeshipEnabled, baoTingChoice, aiHint, isOnline),
+    [state, trusteeshipEnabled, baoTingChoice, aiHint, isOnline],
   );
 
   const ting = useMemo(
@@ -185,13 +201,15 @@ export default function Mahjong3DTable() {
     }
   }, [ting.currentTingHint]);
 
+  const tableInactive = showOnlineLobby || (!isOnline && state.phase === 'idle');
+
   useEffect(() => {
-    if (state.phase === 'idle') {
+    if (tableInactive) {
       setOpenPopup(null);
       setToolsOpen(false);
       setCameraMode('play');
     }
-  }, [state.phase]);
+  }, [tableInactive]);
 
   // ESC 关闭轻量弹层
   useEffect(() => {
@@ -236,10 +254,8 @@ export default function Mahjong3DTable() {
     if (discardAct) performAction(discardAct);
   };
 
-  const isIdle = state.phase === 'idle';
-
   useEffect(() => {
-    if (isIdle) {
+    if (tableInactive) {
       setShuffling(false);
       if (worldRef.current) {
         worldRef.current.dispose();
@@ -264,7 +280,7 @@ export default function Mahjong3DTable() {
       world.dispose();
       worldRef.current = null;
     };
-  }, [isIdle]);
+  }, [tableInactive]);
 
   useEffect(() => {
     worldRef.current?.setCameraMode(cameraMode);
@@ -303,7 +319,7 @@ export default function Mahjong3DTable() {
   useEffect(() => {
     if (shuffling) return;
     const world = worldRef.current;
-    if (!world || state.phase === 'idle') return;
+    if (!world || tableInactive) return;
 
     const activeIds = state.players.map((p) => p.id);
     const activeSide: TableSide | null =
@@ -316,6 +332,15 @@ export default function Mahjong3DTable() {
     const dealerSide: TableSide | null =
       dealerId !== null ? resolveTableSide(activeIds, state.selfPlayerId, dealerId) : null;
 
+    const currentSeatName =
+      state.currentPlayer !== null
+        ? (isOnline
+            ? room?.seats.find((s) => s?.playerId === state.currentPlayer)?.nickname
+            : undefined) ??
+          state.players.find((p) => p.id === state.currentPlayer)?.name ??
+          ''
+        : '';
+
     const statusLabel =
       state.phase === 'dealing'
         ? '正在发牌'
@@ -324,9 +349,7 @@ export default function Mahjong3DTable() {
         : settlementVisuals.hasSettlement
         ? '本局结束'
         : interaction.turnPrompt ??
-          (state.currentPlayer !== null
-            ? `${state.players.find((p) => p.id === state.currentPlayer)?.name ?? ''}思考`
-            : '对局中');
+          (state.currentPlayer !== null ? `${currentSeatName}思考` : '对局中');
 
     const fanJiSpotlight = Boolean(
       state.gameEffects[0]?.kind === 'fan_ji' || state.gameEffects[0]?.kind === 'catch_ji',
@@ -354,6 +377,9 @@ export default function Mahjong3DTable() {
   }, [
     descriptors,
     state.phase,
+    tableInactive,
+    isOnline,
+    room?.seats,
     state.players,
     state.selfPlayerId,
     state.currentPlayer,
@@ -374,14 +400,49 @@ export default function Mahjong3DTable() {
     [scoreLedger.games, state.selfPlayerId],
   );
 
+  // --- 联机等待大厅（创建 / 加入房间 / 席位准备 / 规则配置） ---
+  if (showOnlineLobby) {
+    return (
+      <div className="rz3d-lobby-backdrop">
+        {!room && urlRoomCode && (
+          <div className="rz3d-lobby-invite-banner" role="status">
+            <span>链接邀请房间码：<strong>{urlRoomCode}</strong></span>
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(urlRoomCode)}
+            >
+              复制房号
+            </button>
+          </div>
+        )}
+        <OnlineLobbyPanel
+          lobby={online.lobby}
+          onCreateRoom={online.createRoom}
+          onJoinRoom={online.joinRoom}
+          onReady={online.setReady}
+          onAddBot={online.addBot}
+          onRemoveBot={online.removeBot}
+          onSetSeatStrategy={online.setSeatStrategy}
+          onStart={online.startGame}
+          onSetGameRules={online.setGameRules}
+          onSetExchangeRules={online.setExchangeRules}
+          onSetAIInterval={online.setAIInterval}
+          onLeave={leaveOnlineRoom}
+          onBack={exitOnlineMode}
+        />
+      </div>
+    );
+  }
+
   // --- 开局首页大厅（100% 原生黔中牌室大厅 + 种子 + 规则速查 + 四维规则编辑器） ---
-  if (state.phase === 'idle') {
+  if (!isOnline && state.phase === 'idle') {
     return (
       <div style={{ width: '100%', height: '100%', overflow: 'auto' }}>
         <GameStartPanel
           onStart={(options) => {
             void startNewGame(options);
           }}
+          onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
         />
       </div>
     );
@@ -417,7 +478,9 @@ export default function Mahjong3DTable() {
       .find((s) => s.phase === 'exchange' && s.playerId === state.selfPlayerId);
     if (!snap || !selfHand.length) return;
     try {
-      const profile = playerDecisionConfigs[state.selfPlayerId]?.profile ?? DEFAULT_AGENT_STRATEGY;
+      const profile =
+        (isOnline ? selfStrategy : playerDecisionConfigs[state.selfPlayerId]?.profile) ??
+        DEFAULT_AGENT_STRATEGY;
       const result = chooseExchange(snap, profile);
       const remaining = [...result.action.cards];
       const nextIndices: number[] = [];
@@ -479,17 +542,22 @@ export default function Mahjong3DTable() {
           </button>
           <div className="rz3d-toolbar-controls" id="rz3d-table-toolbar" data-open={toolsExpanded}>
             <div className="rz3d-topbar-left">
-              <TableTool
-                aria-haspopup="dialog"
-                aria-expanded={openPopup === 'settings'}
-                onClick={() => togglePopup('settings')}
-              >
-                设置
-              </TableTool>
+              {(!isOnline || (seat && seat.control !== 'bot')) && (
+                <TableTool
+                  aria-haspopup="dialog"
+                  aria-expanded={openPopup === 'settings'}
+                  onClick={() => togglePopup('settings')}
+                >
+                  设置
+                </TableTool>
+              )}
               <div className="rz3d-brand-group">
                 <span className="rz3d-badge-3d">3D</span>
                 <span className="rz3d-brand-title">黔中牌室</span>
-                <span className="rz3d-mode-tag">单机练习 · {modeTitle}</span>
+                <span className="rz3d-mode-tag">
+                  {isOnline ? '好友对局' : '单机练习'} · {modeTitle}
+                  {isOnline && room ? ` · 房号 ${room.roomCode}` : ''}
+                </span>
               </div>
             </div>
 
@@ -522,28 +590,30 @@ export default function Mahjong3DTable() {
             </div>
 
             <div className="rz3d-topbar-right" role="group" aria-label="牌桌工具">
-              <TableTool
-                type="button"
-                disabled={!interaction.canDebugSwap}
-                aria-pressed={debugSwapEnabled}
-                title={
-                  interaction.canDebugSwap
-                    ? '单机调试：将手牌与牌墙中的牌交换'
-                    : '只可在自己的出牌阶段使用'
-                }
-                onClick={() => {
-                  closeTools();
-                  setDebugSwapEnabled((cur) => {
-                    const next = !cur;
-                    if (next) setDebugWallCards(getDebugWallCards());
-                    else setDebugReplaceIndex(null);
-                    setDebugSwapError(null);
-                    return next;
-                  });
-                }}
-              >
-                搓牌
-              </TableTool>
+              {!isOnline && (
+                <TableTool
+                  type="button"
+                  disabled={!interaction.canDebugSwap}
+                  aria-pressed={debugSwapEnabled}
+                  title={
+                    interaction.canDebugSwap
+                      ? '单机调试：将手牌与牌墙中的牌交换'
+                      : '只可在自己的出牌阶段使用'
+                  }
+                  onClick={() => {
+                    closeTools();
+                    setDebugSwapEnabled((cur) => {
+                      const next = !cur;
+                      if (next) setDebugWallCards(getDebugWallCards());
+                      else setDebugReplaceIndex(null);
+                      setDebugSwapError(null);
+                      return next;
+                    });
+                  }}
+                >
+                  搓牌
+                </TableTool>
+              )}
 
               <TableTool
                 aria-label="打开规则速查"
@@ -597,7 +667,7 @@ export default function Mahjong3DTable() {
           </div>
         </header>
 
-        {/* 四家方位角标（自动适配四人 / 三丁拐 / 二丁拐） */}
+        {/* 四家方位角标（自动适配四人 / 三丁拐 / 二丁拐，联机显示真实昵称与状态） */}
         {(
           [
             [2, 'rz3d-seat-top'],
@@ -610,7 +680,19 @@ export default function Mahjong3DTable() {
           if (!p) return null;
           const isCurrent =
             state.currentPlayer === p.id && !settlementVisuals.hasSettlement;
-          const label = p.id === state.selfPlayerId ? '你（南）' : p.name;
+          const seatInfo = isOnline ? room?.seats.find((s) => s?.playerId === p.id) : undefined;
+          const label = isOnline
+            ? p.id === state.selfPlayerId
+              ? `${seatInfo?.nickname ?? '你'}（你）`
+              : seatInfo?.nickname ?? p.name
+            : p.id === state.selfPlayerId
+            ? '你（南）'
+            : p.name;
+          const isOffline = Boolean(
+            isOnline && seatInfo && seatInfo.control !== 'bot' && !seatInfo.connected,
+          );
+          const isBot = Boolean(isOnline && seatInfo?.control === 'bot');
+          const isTrusteeship = Boolean(isOnline && seatInfo?.trusteeship);
           return (
             <div
               key={p.id}
@@ -623,13 +705,32 @@ export default function Mahjong3DTable() {
               {p.isBaoTing && (
                 <span className="rz3d-mini-seal rz3d-seal-ting">听</span>
               )}
+              {isTrusteeship && (
+                <span className="rz3d-mini-seal rz3d-seal-trusteeship">托管</span>
+              )}
+              {isBot && (
+                <span className="rz3d-mini-seal rz3d-seal-bot">AI</span>
+              )}
+              {isOffline && (
+                <span className="rz3d-mini-seal rz3d-seal-offline">断线</span>
+              )}
               <span style={{ color: '#9fb8ae', fontSize: 11.5 }}>{p.handCount}张</span>
             </div>
           );
         })}
 
-        {/* 桌面中央过场提示 & 结算回看牌桌切换按钮 */}
+        {/* 桌面中央过场提示、联机状态告警 & 结算回看牌桌切换按钮 */}
         <div className="rz3d-center-banner">
+          {isOnline && !online.lobby.connected && (
+            <div className="rz3d-status-chip rz3d-status-warn" role="status">
+              {online.lobby.reconnecting ? '正在重连房间…' : '联机连接已断开'}
+            </div>
+          )}
+          {isOnline && online.lobby.error && (
+            <div className="rz3d-status-chip rz3d-status-error" role="alert">
+              {online.lobby.error}
+            </div>
+          )}
           {state.exchangeAnimation && exchangeDirectionText && (
             <div className="rz3d-status-chip">
               {exchangeDirectionText} · 换入 {state.exchangeAnimation.incoming.length} 张正在理牌
@@ -656,7 +757,9 @@ export default function Mahjong3DTable() {
                   : exchangeRules.mode === 'equal'
                   ? `点击 3D 手牌选择 ${exchangeRules.count} 张${exchangeRules.sameSuit ? '同花色' : ''}牌交换（已选 ${selectedExchangeCards.length}/${exchangeRules.count}）`
                   : `点击 3D 手牌选择最多 ${exchangeRules.maxCount} 张牌交换`}
-                {exchangeError ? ` · ${exchangeError}` : ''}
+                {exchangeError || (isOnline ? online.lobby.error : '')
+                  ? ` · ${exchangeError || online.lobby.error}`
+                  : ''}
               </div>
               <div className="rz3d-exchange-btns">
                 <button
@@ -779,6 +882,7 @@ export default function Mahjong3DTable() {
             hint={aiHint}
             hintDisabled={
               settlementVisuals.settlementReady ||
+              !canRequestHint ||
               !state.waitingForHuman ||
               trusteeshipEnabled ||
               interaction.hasBaoTingOffer ||
@@ -833,6 +937,11 @@ export default function Mahjong3DTable() {
               selfPlayerId={state.selfPlayerId}
               specialChicken={state.specialChicken}
               onNewGame={() => {
+                if (isOnline) {
+                  closePopup();
+                  online.rematch();
+                  return;
+                }
                 const world = worldRef.current;
                 if (!world || shuffling) return;
                 closePopup();
@@ -848,8 +957,8 @@ export default function Mahjong3DTable() {
             />
           )}
 
-        {/* 牌桌设置弹窗（人机响应间隔、不洗牌模式、四席位 6 档 AI 策略热切换） */}
-        {openPopup === 'settings' && (
+        {/* 牌桌设置弹窗（单机：人机间隔/不洗牌/策略；联机：本人托管策略） */}
+        {openPopup === 'settings' && !isOnline && (
           <TableSettingsDialog
             onClose={closePopup}
             settings={{
@@ -870,6 +979,16 @@ export default function Mahjong3DTable() {
             }}
           />
         )}
+        {openPopup === 'settings' && isOnline && seat && seat.control !== 'bot' && (
+          <TableSettingsDialog
+            onClose={closePopup}
+            settings={{
+              mode: 'online',
+              strategy: seat.strategy,
+              onStrategyChange: setOnlineSeatStrategy,
+            }}
+          />
+        )}
 
         {/* 跨局累计总得分账本 */}
         {openPopup === 'score' && (
@@ -878,6 +997,7 @@ export default function Mahjong3DTable() {
             onClose={closePopup}
             onClear={clearScoreLedger}
             selfPlayerId={state.selfPlayerId}
+            roomNames={roomNames}
           />
         )}
 
@@ -887,17 +1007,17 @@ export default function Mahjong3DTable() {
             rules={{
               scoringRules,
               chickenRules,
-              gameRules: state.gameRules,
-              openingExchange: roundRuleProfile?.openingExchange,
+              gameRules,
+              openingExchange,
             }}
-            ruleName={roundRuleProfile?.ruleProfileName ?? '当前规则'}
+            ruleName={ruleName}
             trigger={guideTrigger}
             onClose={closePopup}
           />
         )}
 
         {/* 退出返回大厅确认弹窗 */}
-        {openPopup === 'exit' && (
+        {openPopup === 'exit' && !isOnline && (
           <ExitGameDialog
             onCancel={closePopup}
             onConfirm={() => {
@@ -905,6 +1025,43 @@ export default function Mahjong3DTable() {
               returnToStart();
             }}
           />
+        )}
+        {openPopup === 'exit' && isOnline && (
+          <div
+            className="rz3d-exit-overlay"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closePopup();
+            }}
+          >
+            <section
+              className="rz3d-exit-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="online-exit-title"
+              aria-describedby="online-exit-desc"
+            >
+              <span className="rz3d-exit-eyebrow">退出联机房间</span>
+              <h2 id="online-exit-title">确定退出当前联机对局？</h2>
+              <p id="online-exit-desc">
+                退出后将离开房间并放弃断线重连资格，本局剩余操作将由服务器托管代打。
+              </p>
+              <div className="rz3d-exit-actions">
+                <button type="button" className="rz3d-btn" onClick={closePopup}>
+                  继续对局
+                </button>
+                <button
+                  type="button"
+                  className="rz3d-btn rz3d-btn-danger"
+                  onClick={() => {
+                    closePopup();
+                    leaveOnlineRoom();
+                  }}
+                >
+                  确认退出
+                </button>
+              </div>
+            </section>
+          </div>
         )}
       </div>
     </TableSeats.Provider>

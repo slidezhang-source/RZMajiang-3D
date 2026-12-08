@@ -86,6 +86,7 @@ export function computeInteractionDerived(
   trusteeshipEnabled: boolean,
   baoTingChoice: { promptRevision: number; value: BaoTingDecision },
   aiHint: AIHintState,
+  isOnline = false,
 ): InteractionDerived {
   const selfPlayer = state.players.find((p) => p.id === state.selfPlayerId) ?? state.players[0];
 
@@ -152,6 +153,7 @@ export function computeInteractionDerived(
       : undefined;
 
   const canDebugSwap =
+    !isOnline &&
     !forcedWin &&
     !trusteeshipEnabled &&
     state.phase === 'playing' &&

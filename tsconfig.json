@@ -17,6 +17,7 @@
     "paths": {
       "@engine/*": ["./node_modules/rzmajiang/Engine/*"],
       "@agent/*": ["./node_modules/rzmajiang/Agent/*"],
+      "@server/*": ["./node_modules/rzmajiang/Server/*"],
       "@rz-client/*": ["./node_modules/rzmajiang/Client/src/*"]
     }
   },

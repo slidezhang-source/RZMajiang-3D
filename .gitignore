@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-server/
 .runtime/
 .snapshots/
 public/tiles/

@@ -543,3 +543,129 @@
 .rz3d-effect-settings legend { font-weight: 600; padding: 0 6px; }
 .rz3d-effect-settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rz3d-effect-settings select { font: inherit; color: #fff1d2; background: #163c34; border: 1px solid #968357; border-radius: 8px; padding: 8px; }
+
+/* 联机大厅容器与邀请房号提示 */
+.rz3d-lobby-backdrop {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  background: radial-gradient(circle at 50% 24%, #154038 0%, #0b241f 68%, #071915 100%);
+}
+@media (max-height: 540px) {
+  .rz3d-lobby-backdrop {
+    justify-content: flex-start;
+  }
+}
+
+.rz3d-lobby-invite-banner {
+  width: min(680px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid rgba(214, 186, 126, 0.35);
+  background: rgba(16, 45, 42, 0.92);
+  color: #f4eddb;
+  font-size: 13px;
+}
+.rz3d-lobby-invite-banner strong {
+  color: #f6dd9c;
+  letter-spacing: 0.08em;
+}
+.rz3d-lobby-invite-banner button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 186, 126, 0.48);
+  background: rgba(214, 186, 126, 0.14);
+  color: #f6dd9c;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+/* 联机席位角标状态（托管 / AI / 断线）与桌面状态告警 */
+.rz3d-seal-trusteeship {
+  background: #315a7d;
+  color: #e2f1ff;
+}
+.rz3d-seal-bot {
+  background: #3d4f49;
+  color: #cde2da;
+}
+.rz3d-seal-offline {
+  background: #7c352d;
+  color: #ffd9d2;
+}
+.rz3d-status-warn {
+  border-color: rgba(232, 184, 92, 0.58);
+  background: rgba(66, 48, 18, 0.9);
+  color: #ffe2a8;
+}
+.rz3d-status-error {
+  border-color: rgba(212, 118, 102, 0.62);
+  background: rgba(74, 24, 22, 0.92);
+  color: #ffd5cd;
+}
+
+/* 联机对局退出确认弹窗 */
+.rz3d-exit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(5, 16, 14, 0.72);
+  backdrop-filter: blur(4px);
+}
+.rz3d-exit-dialog {
+  width: min(400px, calc(100vw - 32px));
+  padding: 22px 24px;
+  border-radius: 16px;
+  border: 1px solid rgba(214, 186, 126, 0.34);
+  background: #102d2a;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5);
+  color: #f4eddb;
+}
+.rz3d-exit-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #d6ba7e;
+}
+.rz3d-exit-dialog h2 {
+  margin: 6px 0 8px;
+  font-size: 19px;
+  color: #fff3d6;
+}
+.rz3d-exit-dialog p {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #bdd1c8;
+}
+.rz3d-exit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.rz3d-btn-danger {
+  border-color: rgba(226, 120, 102, 0.6);
+  background: rgba(138, 44, 34, 0.88);
+  color: #ffe4df;
+}
+.rz3d-btn-danger:hover {
+  background: rgba(164, 52, 40, 0.96);
+}
