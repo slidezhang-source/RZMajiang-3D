@@ -61,7 +61,6 @@ export class MahjongWorld {
 
   private cameraMode: CameraViewMode = 'play';
   private tileSize: TileSizeMode = 'large';
-  private fanJiCameraActive = false;
   private readonly desiredCamPos = CAMERA_PRESETS.play.pos.clone();
   private readonly desiredTarget = CAMERA_PRESETS.play.target.clone();
 
@@ -395,9 +394,6 @@ export class MahjongWorld {
     const preset = CAMERA_PRESETS[this.cameraMode];
     this.desiredCamPos.copy(preset.pos);
     this.desiredTarget.copy(preset.target);
-    if (this.cameraMode === "play" && this.fanJiCameraActive) {
-      this.desiredTarget.set(0, 0.35, 0.25);
-    }
 
     this.camera.zoom = 1;
     this.camera.clearViewOffset();
@@ -508,10 +504,7 @@ export class MahjongWorld {
     baoTingCue?: BaoTingCue;
   }): void {
     if (this.machineActive) return;
-    if (this.fanJiCameraActive !== params.fanJiSpotlight) {
-      this.fanJiCameraActive = params.fanJiSpotlight;
-      this.refreshCameraTargets();
-    }
+
 
     this.tableEnv.updateConsole({
       wallRemaining: params.wallRemaining,
