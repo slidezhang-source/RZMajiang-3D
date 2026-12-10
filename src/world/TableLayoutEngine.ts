@@ -38,7 +38,7 @@ export function computeTileTarget(
   _euler.set(0, 0, 0, 'YXZ');
   const scale = new THREE.Vector3(1, 1, 1);
 
-  const gap = 0.032;
+  const gap = 0;
 
   switch (desc.zone) {
     case 'wall': {
@@ -127,7 +127,7 @@ export function computeTileTarget(
       const rightEdgeX = 4.50;
       const groupRightX = rightEdgeX - desc.slotIndex * groupWidth;
       const cardX = groupRightX - (2 - desc.subIndex) * (TILE_W + 0.018) - TILE_W / 2;
-      const z = desc.side === 0 ? 5.02 : 4.88;
+      const z = desc.side === 0 ? SELF_HAND_RADIUS : OPPONENT_HAND_RADIUS;
 
       if (desc.zone === 'meld_gang_top') {
         // 经典立体杠：第 4 张叠在中间那张上方
@@ -155,8 +155,8 @@ export function computeTileTarget(
       const row = Math.floor(desc.slotIndex / perRow);
       const col = desc.slotIndex % perRow;
       // 四家按同一方向错开，角落只属于一家。横置宣言牌按实际宽度占位。
-      const inner = 1.28;
-      const outer = 3.54;
+      const inner = 1.56;
+      const outer = 3.55;
       const rows = Math.ceil(desc.groupTotal / perRow);
       const size = Math.min(1, (outer - inner) / (rows * TILE_H));
       scale.setScalar(size);

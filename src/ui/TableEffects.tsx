@@ -6,7 +6,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import GameEffectLayer from '@rz-client/components/GameEffectLayer';
 import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
-import { CINEMATIC_DARKEN_MS } from '@rz-client/components/CinematicEffect';
+import { fanJiSequenceDuration } from '@rz-client/components/FanJiSequence';
+import { scoreDuration } from '@rz-client/components/settlementScoreTimeline';
 import { playKongDuelSound } from '@rz-client/components/kongDuelSound';
 import type { GameEffect } from '@rz-client/state/gameReducer';
 import type { PlayerId } from '@engine/types/game';
@@ -48,6 +49,25 @@ function EffectSettings({ value, select }: { value: string; select: (style: stri
 
 function basic(effect?: GameEffect | null) {
   return effect?.kind === 'peng' || effect?.kind === 'gang' || effect?.kind === 'hu';
+}
+
+function isSettlement3D(effect?: GameEffect | null): boolean {
+  if (!effect) return false;
+  return (
+    effect.kind === 'fan_ji' ||
+    effect.kind === 'catch_ji' ||
+    effect.kind.startsWith('score_')
+  );
+}
+
+function resolveSettlement3DDuration(effect: GameEffect): number {
+  if (effect.kind === 'fan_ji') {
+    return fanJiSequenceDuration(effect) / GAME_EFFECT_PLAYBACK_RATE + (effect.isGold ? 800 : 0);
+  }
+  if (effect.kind.startsWith('score_') && effect.settlement) {
+    return scoreDuration(effect);
+  }
+  return GAME_EFFECT_CONFIG[effect.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
 }
 
 const PATTERN_TO_HU3D: Record<string, { cueId: Hu3DCueId; duration: number }> = {
@@ -100,6 +120,8 @@ export default function TableEffects({
   activeIds,
   selfPlayerId,
   onComplete,
+  onBusyChange,
+  onCoinDeltas,
   worldRef,
   side,
   settingsOpen,
@@ -110,6 +132,8 @@ export default function TableEffects({
   activeIds: readonly PlayerId[];
   selfPlayerId: PlayerId;
   onComplete: (id: number) => void;
+  onBusyChange?: (busy: boolean) => void;
+  onCoinDeltas?: (deltas: Record<PlayerId, number> | null) => void;
   worldRef: React.RefObject<MahjongWorld>;
   side: TableSide;
   settingsOpen: boolean;
@@ -117,50 +141,150 @@ export default function TableEffects({
 }) {
   const [style, setStyle] = useState(readStyle);
   const current = useRef(style);
-  const stop = useRef<() => void>();
-  const lastKong = useRef<number>();
-  const event = effect ?? activeKong;
-  const hu3dSpec = resolveHu3DSpec(effect);
+  const queuedStopRef = useRef<(() => void) | undefined>();
+  const kongStopRef = useRef<(() => void) | undefined>();
+  const playedKongIdRef = useRef<number | undefined>();
+  const latestRef = useRef({
+    worldRef,
+    side,
+    activeIds,
+    selfPlayerId,
+    onComplete,
+    onBusyChange,
+    onCoinDeltas,
+  });
+  latestRef.current = {
+    worldRef,
+    side,
+    activeIds,
+    selfPlayerId,
+    onComplete,
+    onBusyChange,
+    onCoinDeltas,
+  };
+
+  const syncBusy = () => {
+    latestRef.current.onBusyChange?.(Boolean(queuedStopRef.current || kongStopRef.current));
+  };
 
   useEffect(
     () => () => {
-      stop.current?.();
-      lastKong.current = undefined;
+      queuedStopRef.current?.();
+      kongStopRef.current?.();
+      playedKongIdRef.current = undefined;
     },
     [],
   );
 
-  // 基础动作（碰/杠/胡）与 23 种全 3D 胡牌/特殊胡/大牌/冲锋责任鸡演出
+  // 当 activeKong 被重置为空时允许后续新的杠触发
   useEffect(() => {
-    if (!activeKong) lastKong.current = undefined;
-    const spec = resolveHu3DSpec(effect);
-    if (shuffling || (effect && !basic(effect) && !spec)) {
-      stop.current?.();
+    if (!activeKong) {
+      playedKongIdRef.current = undefined;
+    }
+  }, [activeKong]);
+
+  // 队列内特效（碰 / 胡 / 报听 / 23 种 3D 大牌与特殊胡）：仅按 effect.id 启停，避免玩家后续出牌重render导致重播
+  const queuedEffectId = shuffling ? undefined : effect?.id;
+  const queuedEffectRef = useRef<GameEffect | undefined>(effect);
+  queuedEffectRef.current = effect;
+
+  useEffect(() => {
+    if (shuffling || queuedEffectId === undefined) {
+      queuedStopRef.current?.();
+      syncBusy();
       return;
     }
 
-    if (effect && spec) {
-      stop.current?.();
-      let frame = 0;
-      let timer = 0;
-      const actorSide = resolveTableSide(activeIds, selfPlayerId, effect.player);
+    const currentEffect = queuedEffectRef.current;
+    if (!currentEffect) return;
+
+    const spec = resolveHu3DSpec(currentEffect);
+    const settlement3d = isSettlement3D(currentEffect);
+    if (!basic(currentEffect) && !spec && !settlement3d) {
+      queuedStopRef.current?.();
+      syncBusy();
+      return;
+    }
+
+    // 正式队列特效接管时，清理仍在收尾的独立杠特效
+    kongStopRef.current?.();
+    queuedStopRef.current?.();
+
+    const { worldRef: wRef, activeIds: ids, selfPlayerId: selfId } = latestRef.current;
+    let frame = 0;
+    let timer = 0;
+
+    if (settlement3d) {
+      const duration = resolveSettlement3DDuration(currentEffect);
+      const view =
+        currentEffect.kind === 'fan_ji'
+          ? wRef.current?.startFanJi(
+              currentEffect.card,
+              currentEffect.relatedCards ?? [],
+              currentEffect.goldCards ?? [],
+            )
+          : currentEffect.kind === 'catch_ji'
+            ? wRef.current?.startCatchJi(
+                currentEffect.relatedCards ?? [],
+                currentEffect.goldCards ?? [],
+              )
+            : wRef.current?.startScoreSettlement(
+                currentEffect,
+                (pid) => resolveTableSide(ids, selfId, pid),
+                (deltas) => latestRef.current.onCoinDeltas?.(deltas),
+              );
+      const cancel = () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        view?.close();
+        if (queuedStopRef.current === cancel) {
+          queuedStopRef.current = undefined;
+          syncBusy();
+        }
+      };
+      queuedStopRef.current = cancel;
+      syncBusy();
+      try {
+        view?.render(0);
+        const start = performance.now();
+        const tick = () => {
+          view?.render(performance.now() - start);
+          frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+      } catch (error) {
+        console.error('3D 结算特效渲染失败', error);
+      }
+      timer = window.setTimeout(() => {
+        cancel();
+        latestRef.current.onComplete(currentEffect.id);
+      }, duration);
+      return cancel;
+    }
+
+    if (spec) {
+      const actorSide = resolveTableSide(ids, selfId, currentEffect.player);
       const sourceSide =
-        effect.sourcePlayer !== undefined
-          ? resolveTableSide(activeIds, selfPlayerId, effect.sourcePlayer)
+        currentEffect.sourcePlayer !== undefined
+          ? resolveTableSide(ids, selfId, currentEffect.sourcePlayer)
           : actorSide;
       const stopAudio =
-        effect.kind === 'gang_shang_pao' || effect.kind === 'qiang_gang'
-          ? playKongDuelSound(effect.kind, GAME_EFFECT_PLAYBACK_RATE)
+        currentEffect.kind === 'gang_shang_pao' || currentEffect.kind === 'qiang_gang'
+          ? playKongDuelSound(currentEffect.kind, GAME_EFFECT_PLAYBACK_RATE)
           : undefined;
-      const view = worldRef.current?.startHu3D(spec.cueId, actorSide, sourceSide, effect.card);
+      const view = wRef.current?.startHu3D(spec.cueId, actorSide, sourceSide, currentEffect.card);
       const cancel = () => {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
         stopAudio?.();
         view?.close();
-        stop.current = undefined;
+        if (queuedStopRef.current === cancel) {
+          queuedStopRef.current = undefined;
+          syncBusy();
+        }
       };
-      stop.current = cancel;
+      queuedStopRef.current = cancel;
+      syncBusy();
       try {
         view?.render(0);
         const start = performance.now();
@@ -174,32 +298,34 @@ export default function TableEffects({
       }
       timer = window.setTimeout(() => {
         cancel();
-        onComplete(effect.id);
+        latestRef.current.onComplete(currentEffect.id);
       }, spec.duration);
       return cancel;
     }
 
-    if (!event || !basic(event) || (!effect && lastKong.current === event.id)) return;
-    if (!effect) lastKong.current = event.id;
-    stop.current?.();
-    const action = event.kind === 'hu' ? '胡' : event.kind === 'gang' ? '杠' : '碰';
-    const duration = GAME_EFFECT_CONFIG[event.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
-    let frame = 0;
-    let timer = 0;
+    // basic queued effects: peng / hu
+    const action = currentEffect.kind === 'hu' ? '胡' : '碰';
+    const duration = GAME_EFFECT_CONFIG[currentEffect.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
+    const actorSide = resolveTableSide(ids, selfId, currentEffect.player);
     const sourceSide =
-      event.sourcePlayer !== undefined
-        ? resolveTableSide(activeIds, selfPlayerId, event.sourcePlayer)
+      currentEffect.sourcePlayer !== undefined
+        ? resolveTableSide(ids, selfId, currentEffect.sourcePlayer)
         : undefined;
-    const view = worldRef.current?.startAction(side, event.card, sourceSide);
+    const view = wRef.current?.startAction(actorSide, currentEffect.card, sourceSide);
     const cancel = () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
       view?.close();
-      stop.current = undefined;
+      if (queuedStopRef.current === cancel) {
+        queuedStopRef.current = undefined;
+        syncBusy();
+      }
     };
-    stop.current = cancel;
+    queuedStopRef.current = cancel;
+    syncBusy();
     try {
-      const draw = (t: number) => view?.render(t, current.current, action, event.gangType === 'an');
+      const draw = (t: number) =>
+        view?.render(t, current.current, action, currentEffect.gangType === 'an');
       draw(0);
       const start = performance.now();
       const tick = () => {
@@ -212,57 +338,71 @@ export default function TableEffects({
     }
     timer = window.setTimeout(() => {
       cancel();
-      if (effect) onComplete(effect.id);
+      latestRef.current.onComplete(currentEffect.id);
     }, duration);
-    // 杠信号可能在补牌时提前消失，让动画自然结束。
-    if (effect) return cancel;
-  }, [worldRef, side, event, effect, activeKong, activeIds, selfPlayerId, onComplete, shuffling]);
+    return cancel;
+  }, [shuffling, queuedEffectId]);
 
-  // 翻鸡 3D 翻牌与两两结算 3D 金币流（由外层 GameEffectLayer 管理 UI 与时序完成回调）
+  // 独立杠牌动画（activeKong 不进入 gameEffects 队列，自然播完不被后续摸打或清零打断）
+  const activeKongId = shuffling ? undefined : activeKong?.id;
+  const activeKongRef = useRef<GameEffect | null>(activeKong);
+  activeKongRef.current = activeKong;
+
   useEffect(() => {
-    if (shuffling || !effect) return;
-    if (effect.kind === 'fan_ji') {
-      const view = worldRef.current?.startFanJi(
-        effect.card,
-        effect.relatedCards ?? [],
-        effect.goldCards ?? [],
-      );
-      if (!view) return;
-      let frame = 0;
-      const delayMs = effect.isGold ? CINEMATIC_DARKEN_MS : 0;
-      const start = performance.now() + delayMs;
-      const tick = () => {
-        view.render(Math.max(0, performance.now() - start));
-        frame = requestAnimationFrame(tick);
-      };
-      frame = requestAnimationFrame(tick);
-      return () => {
-        cancelAnimationFrame(frame);
-        view.close();
-      };
+    if (shuffling) {
+      kongStopRef.current?.();
+      playedKongIdRef.current = undefined;
+      syncBusy();
+      return;
     }
+    const kong = activeKongRef.current;
+    if (
+      !kong ||
+      kong.kind !== 'gang' ||
+      queuedEffectId !== undefined ||
+      playedKongIdRef.current === kong.id
+    ) {
+      return;
+    }
+    playedKongIdRef.current = kong.id;
+    kongStopRef.current?.();
 
-    if ((effect.kind === 'score_pattern_pair' || effect.kind === 'score_pair') && effect.settlement) {
-      const view = worldRef.current?.startScoreCoins(effect, (playerId) =>
-        resolveTableSide(activeIds, selfPlayerId, playerId),
-      );
-      if (!view) return;
-      let frame = 0;
+    const { worldRef: wRef, activeIds: ids, selfPlayerId: selfId } = latestRef.current;
+    const duration = GAME_EFFECT_CONFIG.gang.duration / GAME_EFFECT_PLAYBACK_RATE;
+    const actorSide = resolveTableSide(ids, selfId, kong.player);
+    const sourceSide =
+      kong.sourcePlayer !== undefined ? resolveTableSide(ids, selfId, kong.sourcePlayer) : undefined;
+    let frame = 0;
+    let timer = 0;
+    const view = wRef.current?.startAction(actorSide, kong.card, sourceSide);
+    const cancel = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      view?.close();
+      if (kongStopRef.current === cancel) {
+        kongStopRef.current = undefined;
+        syncBusy();
+      }
+    };
+    kongStopRef.current = cancel;
+    syncBusy();
+    try {
+      const draw = (t: number) => view?.render(t, current.current, '杠', kong.gangType === 'an');
+      draw(0);
       const start = performance.now();
       const tick = () => {
-        view.render(Math.max(0, performance.now() - start));
+        draw(Math.min(1, (performance.now() - start) / duration));
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
-      return () => {
-        cancelAnimationFrame(frame);
-        view.close();
-      };
+    } catch (error) {
+      console.error('杠牌特效渲染失败', error);
     }
-  }, [worldRef, effect, activeIds, selfPlayerId, shuffling]);
+    timer = window.setTimeout(cancel, duration);
+  }, [shuffling, activeKongId, queuedEffectId]);
 
-  const coinsActive =
-    effect?.kind === 'score_pattern_pair' || effect?.kind === 'score_pair';
+  const hu3dSpec = resolveHu3DSpec(effect);
+  const settlement3d = isSettlement3D(effect);
 
   return (
     <>
@@ -278,15 +418,13 @@ export default function TableEffects({
           }}
         />
       )}
-      {effect && !basic(effect) && !hu3dSpec && (
-        <div className={coinsActive ? 'rz3d-score-coins-overlay' : undefined}>
-          <GameEffectLayer
-            effect={effect}
-            activeKong={null}
-            selfPlayerId={selfPlayerId}
-            onComplete={onComplete}
-          />
-        </div>
+      {effect && !basic(effect) && !hu3dSpec && !settlement3d && (
+        <GameEffectLayer
+          effect={effect}
+          activeKong={null}
+          selfPlayerId={selfPlayerId}
+          onComplete={onComplete}
+        />
       )}
     </>
   );
