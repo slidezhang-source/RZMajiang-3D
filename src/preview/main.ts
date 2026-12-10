@@ -1,4 +1,5 @@
 import { original } from './originalEffects';
+import { isHu3DCue } from './hu3d';
 import { catalog, sequences } from './catalog';
 import { createTablePreview } from './tablePreview';
 import './style.css';
@@ -47,7 +48,8 @@ let list = [catalog[0]],
   playing = true,
   loop = true,
   rate = 1,
-  style = 'A';
+  style = 'A',
+  compare2d = false;
 function restart() {
   time = 0;
   playing = true;
@@ -83,6 +85,11 @@ byId('loop').onclick = () => {
   loop = !loop;
   byId('loop').setAttribute('aria-pressed', String(loop));
 };
+const compareBtn = byId<HTMLButtonElement>('compare2d');
+compareBtn.onclick = () => {
+  compare2d = !compare2d;
+  compareBtn.setAttribute('aria-pressed', String(compare2d));
+};
 slider.oninput = () => {
   playing = false;
   time = (duration * Number(slider.value)) / 1000;
@@ -104,7 +111,9 @@ function tick(now: number) {
   }
   const c = list[idx];
   const choices = document.querySelector<HTMLElement>('nav[aria-label="风格"]')!;
-  choices.hidden = original(c.id) || c.group === '翻鸡与结算';
+  const hu3dActive = isHu3DCue(c.id);
+  choices.hidden = hu3dActive || original(c.id) || c.group === '翻鸡与结算';
+  compareBtn.hidden = !hu3dActive;
   document.querySelector('h2')!.textContent = list.length > 1 ? picker.value + ' · ' + c.name : c.name;
   byId('play').textContent = playing ? '暂停' : '播放';
   slider.value = String(Math.round((time / duration) * 1000));
@@ -116,6 +125,7 @@ function tick(now: number) {
     Number(picker.value === '抢杠结算' && c.id === 'bu' ? source.value : actor.value),
     Number(source.value),
     picker.value,
+    compare2d,
   );
 }
 requestAnimationFrame(tick);

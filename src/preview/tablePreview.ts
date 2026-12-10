@@ -7,6 +7,7 @@ import { createActionPieces } from './actionPieces';
 import { ChickenFinish } from '../world/ChickenFinish';
 import { createScoreCoins } from '../world/ScoreCoins';
 import { createOriginalLayer } from './originalEffects';
+import { createHu3DEffects, isHu3DCue } from './hu3d';
 
 import { scoreTransferStart, SCORE_ARRIVE_MS } from '@rz-client/components/settlementScoreTimeline';
 import type { GameEffect } from '@rz-client/state/gameReducer';
@@ -104,9 +105,13 @@ export function createTablePreview(host: HTMLElement) {
   const renderer = new T.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
   renderer.shadowMap.enabled = true;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
   host.append(renderer.domElement);
   const scene = new T.Scene();
-  scene.background = new T.Color(0x091c19);
+  const baseBg = new T.Color(0x091c19);
+  const dimBg = new T.Color(0x010404);
+  scene.background = baseBg.clone();
   const camera = new T.PerspectiveCamera(37, 1, 0.1, 160);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
@@ -122,7 +127,8 @@ export function createTablePreview(host: HTMLElement) {
   Object.assign(key.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 });
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.normalBias = 0.018;
-  scene.add(key, new T.HemisphereLight(0xfffaef, 0x739083, 1.75));
+  const hemi = new T.HemisphereLight(0xfffaef, 0x739083, 1.75);
+  scene.add(key, hemi);
   const factory = new RoundedTileFactory();
   function tile(c: Card | null, parent: T.Object3D = scene) {
     const m = new T.Mesh(factory.geometry, factory.getMaterials(c));
@@ -160,6 +166,8 @@ export function createTablePreview(host: HTMLElement) {
 
   const finish = new ChickenFinish();
   const originalLayer = createOriginalLayer(host);
+  const hu3d = createHu3DEffects(factory);
+  scene.add(hu3d.group);
   let coins: ReturnType<typeof createScoreCoins> | undefined,
     coinKey = '';
   const score = ids.map(() => scoreLabel());
@@ -192,13 +200,31 @@ export function createTablePreview(host: HTMLElement) {
   resize();
   setView(view);
   const smooth = T.MathUtils.smoothstep;
-  function render(c: Cue, t: number, style: string, actor: number, source: number, sequence: string) {
+  function render(
+    c: Cue,
+    t: number,
+    style: string,
+    actor: number,
+    source: number,
+    sequence: string,
+    compare2d = false,
+  ) {
     const settlement = c.group === '翻鸡与结算',
       scorePhase = ['分', '收', '鸡杠分', '杠分', '结', '查', '查收'].includes(c.art);
     const a = point(actor, 3.25, 0.65),
       b = point(source, 3.25, 0.65);
     const blend = smooth(t, 0.08, 0.52);
-    originalLayer(c, t, actor, source);
+    originalLayer(c, t, actor, source, compare2d);
+    const cueCard: Card =
+      c.id === 'charge'
+        ? { suit: 'tiao', rank: 1 }
+        : c.id === 'responsible'
+          ? { suit: 'tong', rank: 8 }
+          : seven;
+    const dim = hu3d.update(c.id, t, actor, source, cueCard);
+    key.intensity = 1.65 * (1 - dim * 0.9);
+    hemi.intensity = 1.75 * (1 - dim * 0.92);
+    (scene.background as T.Color).copy(baseBg).lerp(dimBg, dim);
     finish.time.value = t * c.seconds;
     if (coins) coins.coins.visible = false;
     pieces.group.visible = false;
@@ -207,7 +233,10 @@ export function createTablePreview(host: HTMLElement) {
 
     score.forEach((s) => (s.sprite.visible = false));
     const takes = c.id === 'peng' ? 2 : c.id === 'ming' ? 3 : c.id === 'an' ? 4 : c.id === 'bu' ? 3 : 0;
-    const reveal = settlement || c.group === '大牌牌型';
+    const reveal =
+      settlement ||
+      c.group === '大牌牌型' ||
+      (isHu3DCue(c.id) && c.id !== 'charge' && c.id !== 'responsible');
     const single = ['single', 'pureSingle'].includes(c.id);
     const layoutKey = c.id + sequence + actor;
     if (layoutKey !== handSignature) {
@@ -252,14 +281,20 @@ export function createTablePreview(host: HTMLElement) {
         p.position.y = reveal || view === 'top' ? TILE_D / 2 : TILE_H / 2 + 0.03;
       }),
     );
+    const seaElapsed = t * c.seconds;
+    const seaLoopBlend =
+      c.art === '月'
+        ? Math.min(1, seaElapsed / 0.3) * Math.min(1, Math.max(0, (c.seconds - seaElapsed) / 0.3))
+        : 0;
     table.updateConsole({
       wallRemaining: 32,
       activeSide: actor as TableSide,
       dealerSide: 0,
       statusLabel: c.name,
       seaActive: c.art === '月',
+      seaBlendOverride: c.art === '月' ? seaLoopBlend : null,
     });
-    table.tick(t * c.seconds);
+    table.tick(seaElapsed);
     function flight(i: number, start: T.Vector3, end: T.Vector3, u: number, card: Card = seven) {
       const p = moving[i];
       p.visible = true;

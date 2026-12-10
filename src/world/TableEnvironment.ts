@@ -4,6 +4,7 @@ import { MachineDeck } from './MachineDeck';
 
 export const TABLE_INNER = 11.6;
 export const TABLE_OUTER = 12.9;
+const SEA_TRANSITION_SECONDS = 0.3;
 export const SIDE_ROTATIONS: Record<TableSide, number> = {
   0: 0,
   1: Math.PI / 2,
@@ -23,10 +24,21 @@ export class TableEnvironment {
   private readonly centerCanvas: HTMLCanvasElement;
   private readonly centerTex: THREE.CanvasTexture;
   private readonly turnBars: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>[] = [];
-  private readonly seaRings: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
+  private readonly seaUniforms = {
+    seaBlend: { value: 0 },
+    seaTime: { value: 0 },
+  };
   private seaActive = false;
+  private seaRawBlend = 0;
+  private seaBlendOverride: number | null = null;
+  private lastTickElapsed = 0;
+  private hasActiveTurn = false;
   decorationsMoving = false;
   private lastSignature = '';
+
+  get seaFlowing(): boolean {
+    return this.seaActive || this.seaRawBlend > 0.001;
+  }
 
   constructor() {
     this.centerCanvas = document.createElement('canvas');
@@ -40,7 +52,6 @@ export class TableEnvironment {
     this.buildWoodFrame();
     this.buildCenterConsole();
     this.group.add(this.playingCenter);
-    this.buildSeaBottomRipples();
   }
 
   private createFeltBumpTexture(): THREE.CanvasTexture {
@@ -73,6 +84,76 @@ export class TableEnvironment {
       roughness: 0.88,
       metalness: 0.02,
     });
+    feltMat.customProgramCacheKey = () => 'rz-sea-felt-v1';
+    feltMat.onBeforeCompile = (shader) => {
+      shader.uniforms.seaBlend = this.seaUniforms.seaBlend;
+      shader.uniforms.seaTime = this.seaUniforms.seaTime;
+      shader.vertexShader =
+        'varying vec3 seaWorldPos;\nvarying float seaUpNormal;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          seaWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          seaUpNormal = normalize(mat3(modelMatrix) * normal).y;`,
+        );
+      shader.fragmentShader =
+        `varying vec3 seaWorldPos;
+        varying float seaUpNormal;
+        uniform float seaBlend;
+        uniform float seaTime;
+        float seaWaveHeight(vec2 p, float t) {
+          float wPhase = t * 2.991993;
+          float warpX = sin(p.y * 0.65 + wPhase) * 0.34 + cos(p.x * 0.55 - wPhase) * 0.22;
+          float warpY = cos(p.x * 0.62 - wPhase) * 0.34 + sin(p.y * 0.58 + wPhase) * 0.22;
+          vec2 q = p + vec2(warpX, warpY);
+          float w1 = sin(dot(q, vec2(1.42, 1.02)) - wPhase);
+          float w2 = sin(dot(q, vec2(-1.08, 1.58)) - wPhase);
+          float w3 = sin(dot(p, vec2(0.46, -1.78)) + wPhase);
+          float r = length(p);
+          float pulse = sin(r * 2.6 - wPhase) * exp(-max(0.0, r - 1.2) * 0.26) * smoothstep(1.0, 1.6, r);
+          return w1 * 0.42 + w2 * 0.34 + w3 * 0.24 + pulse * 0.36;
+        }\n` +
+        shader.fragmentShader
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float seaEdgeMask = smoothstep(0.5, 0.9, seaUpNormal) * (1.0 - smoothstep(5.4, 5.78, max(abs(seaWorldPos.x), abs(seaWorldPos.z))));
+            float seaMask = seaBlend * seaEdgeMask;
+            float seaH0 = seaWaveHeight(seaWorldPos.xz, seaTime);
+            float seaHx = seaWaveHeight(seaWorldPos.xz + vec2(0.045, 0.0), seaTime);
+            float seaHz = seaWaveHeight(seaWorldPos.xz + vec2(0.0, 0.045), seaTime);
+            vec2 seaGrad = vec2(seaHx - seaH0, seaHz - seaH0) / 0.045;
+            float seaCrest = smoothstep(-0.4, 0.95, seaH0);
+            vec3 seaDeep = mix(vec3(0.011, 0.056, 0.082), vec3(0.024, 0.112, 0.142), seaCrest);
+            diffuseColor.rgb = mix(diffuseColor.rgb, seaDeep, seaMask * 0.78);`,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, 0.34, seaMask * 0.8);`,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `#include <normal_fragment_maps>
+            vec3 seaSlopeVS = (viewMatrix * vec4(-seaGrad.x * 0.15, 0.0, -seaGrad.y * 0.15, 0.0)).xyz;
+            normal = normalize(normal + seaSlopeVS * seaMask);`,
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+            float cPhase = seaTime * 2.991993;
+            vec2 cP = seaWorldPos.xz * 1.35;
+            float cA = sin(cP.x + sin(cP.y * 1.25 + cPhase) - cPhase);
+            float cB = sin(cP.y * 1.18 - cos(cP.x * 1.12 - cPhase) + cPhase);
+            float caustic = pow(1.0 - min(1.0, abs(cA + cB) * 0.54), 4.2);
+            float waveFoam = pow(smoothstep(0.32, 1.08, seaH0), 2.4);
+            float slopeShine = smoothstep(0.42, 1.5, length(seaGrad));
+            vec3 waterGlow = vec3(0.018, 0.082, 0.108) * caustic
+              + vec3(0.065, 0.19, 0.23) * waveFoam * 0.32
+              + vec3(0.18, 0.28, 0.29) * slopeShine * caustic * 0.3;
+            totalEmissiveRadiance += waterGlow * seaMask;`,
+          );
+    };
     this.felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_INNER, 0.32, TABLE_INNER), feltMat);
     this.felt.position.y = -0.16;
     this.felt.receiveShadow = true;
@@ -206,35 +287,19 @@ export class TableEnvironment {
     });
   }
 
-  private buildSeaBottomRipples(): void {
-    for (let i = 0; i < 3; i++) {
-      const geo = new THREE.RingGeometry(1.45 + i * 0.6, 1.52 + i * 0.6, 64);
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xd6ba7e,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(geo, mat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.012;
-      ring.visible = false;
-      this.group.add(ring);
-      this.seaRings.push(ring);
-    }
-  }
-
   updateConsole(params: {
     wallRemaining: number;
     activeSide: TableSide | null;
     statusLabel: string;
     seaActive: boolean;
     dealerSide: TableSide | null;
+    seaBlendOverride?: number | null;
   }): void {
-    const { wallRemaining, activeSide, statusLabel, seaActive, dealerSide } = params;
+    const { wallRemaining, activeSide, statusLabel, seaActive, dealerSide, seaBlendOverride = null } = params;
     this.seaActive = seaActive;
-    this.decorationsMoving = seaActive || activeSide !== null;
+    this.seaBlendOverride = seaBlendOverride;
+    this.hasActiveTurn = activeSide !== null;
+    this.decorationsMoving = this.seaFlowing || this.hasActiveTurn;
 
     const sig = `${wallRemaining}|${activeSide}|${statusLabel}|${seaActive}|${dealerSide}`;
     if (sig === this.lastSignature) return;
@@ -311,23 +376,34 @@ export class TableEnvironment {
   }
 
   tick(elapsed: number): void {
-    // 呼吸脉冲与海底捞月水波涟漪动画
+    // 呼吸脉冲与海底捞月 0.3s 渐变流动海浪水面
     this.turnBars.forEach((bar) => {
       if (bar.material.emissiveIntensity > 0) {
         bar.material.emissiveIntensity = 1.05 + Math.sin(elapsed * 4.2) * 0.35;
       }
     });
 
-    this.seaRings.forEach((ring, i) => {
-      if (!this.seaActive) {
-        ring.visible = false;
-        return;
+    if (this.seaBlendOverride !== null) {
+      this.seaRawBlend = THREE.MathUtils.clamp(this.seaBlendOverride, 0, 1);
+      this.seaUniforms.seaBlend.value = THREE.MathUtils.smoothstep(this.seaRawBlend, 0, 1);
+    } else {
+      const dt = elapsed - this.lastTickElapsed;
+      if (dt >= 0 && dt < 0.25) {
+        const step = dt / SEA_TRANSITION_SECONDS;
+        this.seaRawBlend = THREE.MathUtils.clamp(
+          this.seaRawBlend + (this.seaActive ? step : -step),
+          0,
+          1,
+        );
+      } else {
+        this.seaRawBlend = this.seaActive
+          ? THREE.MathUtils.clamp(elapsed / SEA_TRANSITION_SECONDS, 0, 1)
+          : 0;
       }
-      ring.visible = true;
-      const phase = (elapsed * 0.45 + i * 0.33) % 1;
-      const scale = 0.85 + phase * 1.95;
-      ring.scale.set(scale, scale, 1);
-      ring.material.opacity = Math.sin(phase * Math.PI) * 0.24;
-    });
+      this.seaUniforms.seaBlend.value = THREE.MathUtils.smoothstep(this.seaRawBlend, 0, 1);
+    }
+    this.lastTickElapsed = elapsed;
+    this.seaUniforms.seaTime.value = elapsed;
+    this.decorationsMoving = this.seaFlowing || this.hasActiveTurn;
   }
 }
