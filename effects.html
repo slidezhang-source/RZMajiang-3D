@@ -18,11 +18,14 @@
     <main>
       <div class="strip">
         <h2></h2>
-        <select id="camera" aria-label="镜头">
-          <option value="play">实战视角</option>
-          <option value="top">茶室俯视</option>
-          <option value="free">自由观赏</option>
-        </select>
+        <div class="strip-tools">
+          <button id="compare2d" type="button" aria-pressed="false" hidden>对照 2D 原版</button>
+          <select id="camera" aria-label="镜头">
+            <option value="play">实战视角</option>
+            <option value="top">茶室俯视</option>
+            <option value="free">自由观赏</option>
+          </select>
+        </div>
       </div>
       <div id="stage" aria-label="整桌特效舞台"></div>
       <footer>

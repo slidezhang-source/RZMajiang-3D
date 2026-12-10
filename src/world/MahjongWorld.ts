@@ -623,7 +623,13 @@ export class MahjongWorld {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
-    const animating = this.tilePool.tilesMoving || holdCamera || action || spotlightMoving || cameraMoving;
+    const animating =
+      this.tilePool.tilesMoving ||
+      holdCamera ||
+      action ||
+      spotlightMoving ||
+      cameraMoving ||
+      this.tableEnv.seaFlowing;
     if (animating) {
       if (this.wasAnimating) this.adjustResolution(interval);
       this.requestFrame();

@@ -88,12 +88,16 @@ main {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .strip,
+.strip-tools,
 .seats,
 nav,
 section {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.strip-tools button[hidden] {
+  display: none;
 }
 .strip {
   justify-content: space-between;

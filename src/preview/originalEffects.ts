@@ -29,6 +29,8 @@ const kinds: Record<string, GameEffect['kind']> = {
   seaWin: 'sea_discard',
   plain: 'su_gua_dou',
 };
+import { isHu3DCue } from './hu3d';
+
 export const original = (id: string) => !!(patterns[id] || kinds[id]);
 export function createOriginalLayer(stage: HTMLElement) {
   const iframe = document.createElement('iframe');
@@ -40,9 +42,10 @@ export function createOriginalLayer(stage: HTMLElement) {
   let key = '',
     event: GameEffect | null = null,
     serial = 0;
-  return (cue: Cue, t: number, actor: number, source: number) => {
-    const visible = original(cue.id);
+  return (cue: Cue, t: number, actor: number, source: number, show2DCompare = false) => {
+    const visible = original(cue.id) && (!isHu3DCue(cue.id) || show2DCompare);
     iframe.hidden = !visible;
+    iframe.style.opacity = show2DCompare && isHu3DCue(cue.id) ? '0.88' : '1';
     if (!visible) {
       key = '';
       return;
