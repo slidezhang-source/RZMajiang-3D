@@ -669,3 +669,17 @@
 .rz3d-btn-danger:hover {
   background: rgba(164, 52, 40, 0.96);
 }
+
+/* 结算金币流开启时透出中央 3D 牌桌与飞币轨迹，保留四周数字可读性 */
+.rz3d-score-coins-overlay {
+  display: contents;
+}
+.rz3d-stage .rz3d-score-coins-overlay [data-effect-kind='score_pattern_pair'],
+.rz3d-stage .rz3d-score-coins-overlay [data-effect-kind='score_pair'] {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(8, 31, 27, 0.08) 0%,
+    rgba(10, 41, 35, 0.24) 46%,
+    rgba(9, 35, 28, 0.08) 82%
+  );
+}
