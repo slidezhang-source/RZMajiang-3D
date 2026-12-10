@@ -7,9 +7,14 @@ import type {
 } from '../core/types';
 import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
 import { computeTileTarget } from './TableLayoutEngine';
-import { INTAKE_HALF_WIDTH, WALL_LIFT_DEPTH } from './MachineDeck';
+import { WALL_LIFT_DEPTH } from './MachineDeck';
 import type { ShuffleTimeline } from './ShuffleTimeline';
 import type { SpatialAudioManager } from './AudioManager';
+import {
+  createCannonShuffleRunner,
+  type ShufflePhysicsRunner,
+  type ShuffleTileInput,
+} from './ShufflePhysics';
 
 const DISCARD_DURATION = 0.24;
 const INSERT_PAUSE = 0.18;
@@ -49,6 +54,7 @@ export class PhysicalTilePool {
   readonly group = new THREE.Group();
   readonly factory: RoundedTileFactory;
   tilesMoving = false;
+  tilesFlying = false;
   decorationsMoving = false;
   private readonly entities: TileEntity[] = [];
   private readonly latestPointer: THREE.Mesh;
@@ -184,6 +190,17 @@ export class PhysicalTilePool {
     return this.entities[uid]?.descriptor ?? null;
   }
 
+  /** 统计当前牌桌上已标记的鸡牌实体张数 */
+  countCaughtChickens(): number {
+    let count = 0;
+    for (const ent of this.entities) {
+      if (ent.root.visible && ent.descriptor?.highlight.startsWith('chicken_')) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   private topView = false;
 
   setTopView(enabled: boolean): void {
@@ -199,9 +216,21 @@ export class PhysicalTilePool {
       ent.targetPos.copy(target.position);
       ent.targetQuat.copy(target.quaternion);
     }
+    this.tilesFlying =
+      Boolean(this.shuffleFrame) ||
+      this.entities.some((ent) => ent.root.visible && ent.flightElapsed < 1);
   }
 
   private shuffleFrame: ((elapsed: number) => void) | null = null;
+  private activePhysicsRunner: ShufflePhysicsRunner | null = null;
+
+  cancelShuffle(): void {
+    this.shuffleFrame = null;
+    if (this.activePhysicsRunner) {
+      this.activePhysicsRunner.dispose();
+      this.activePhysicsRunner = null;
+    }
+  }
 
   shuffle(
     wall: PhysicalTileDescriptor[],
@@ -210,34 +239,16 @@ export class PhysicalTilePool {
     onFrame: (time: number, wallRise: number, slotsOpen: boolean) => void,
     done: () => void,
   ): void {
+    this.cancelShuffle();
     const options = { isHovered: false, isTouchSelected: false, tileSize: 'standard' as const, elapsed: start };
     const remaining = this.entities.filter((ent) => ent.root.visible && ent.descriptor);
     const heading = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
     remaining.sort((a, b) => heading(a.root.position) - heading(b.root.position));
 
-    // Leave the hatch clear. Offset the loose piles so they read as scattered tiles.
-    const spaces: THREE.Vector3[] = [];
-    for (let x = -5; x <= 5; x++) {
-      for (let z = -5; z <= 5; z++) {
-        if (Math.max(Math.abs(x), Math.abs(z)) < 3 || Math.abs(x) + Math.abs(z) > 8) continue;
-        spaces.push(new THREE.Vector3(x * 0.72, TILE_D / 2, z * 0.72));
-      }
-    }
-    spaces.sort((a, b) => heading(a) - heading(b));
-
-    const destinations = remaining.map((_, i) => {
-      const slot = (i * 37) % spaces.length;
-      const pos = spaces[slot].clone();
-      const layer = Math.floor(i / spaces.length);
-      pos.x += Math.sin(slot * 19) * 0.13 + layer * 0.11;
-      pos.z += Math.cos(slot * 11) * 0.12 - layer * 0.08;
-      pos.y += layer * TILE_D;
-      return pos;
-    }).sort((a, b) => heading(a) - heading(b));
-
-    const clipping = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.28)];
+    // 剪裁平面设于中央黑井深处 (y = -1.15，高于井底 -1.27)，确保麻将牌完整自然坠入中央罗盘下方阴影后才被裁切，绝不半空突兀消失
+    const clipping = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.15)];
     const clippedMaterials = new Set<THREE.Material>();
-    const tiles = remaining.map((ent, i) => {
+    const physicsInputs: ShuffleTileInput[] = remaining.map((ent) => {
       const { root, descriptor } = ent;
       const card = descriptor?.card ?? null;
       const materials = this.factory.getMaterials(card);
@@ -246,23 +257,16 @@ export class PhysicalTilePool {
         material.clippingPlanes = clipping;
         clippedMaterials.add(material);
       }
-      const pos = destinations[i];
-      const yaw = Math.sin(i * 14.71) * 0.44 + (i % 5 === 0 ? Math.PI / 2 : 0);
-      const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(
-        !card || descriptor?.faceDown ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ',
-      ));
-      const radius = Math.max(Math.abs(pos.x), Math.abs(pos.z));
-      const lip = pos.clone().multiplyScalar((INTAKE_HALF_WIDTH + 0.03) / radius);
-      lip.y = TILE_D / 2;
-      const end = new THREE.Vector3(lip.x * 0.31, -0.72, lip.z * 0.31);
-      const slopeAxis = new THREE.Vector3(lip.z, 0, -lip.x).normalize();
-      // Nearby tiles move in small waves so each entrance edge remains legible.
-      const delay = (radius - 1.9) * 0.23 + (i % 7) * 0.052 + (pos.y > TILE_D ? 0.11 : 0);
       return {
-        ent, from: root.position.clone(), rotation: root.quaternion.clone(), scale: root.scale.x,
-        pos, flat, lip, end, slopeAxis, delay,
+        root,
+        faceDown: !card || Boolean(descriptor?.faceDown),
       };
     });
+
+    const runner = createCannonShuffleRunner(physicsInputs, timing, (pitch) =>
+      this.audio.playTileClack(pitch),
+    );
+    this.activePhysicsRunner = runner;
 
     for (const ent of this.entities) {
       ent.descriptor = null;
@@ -276,40 +280,28 @@ export class PhysicalTilePool {
       ent: this.entities[desc.uid], target: computeTileTarget(desc, options),
     }));
     const blank = this.factory.getMaterials(null);
-    const sinkEnd = 0.79;
-    const longestDelay = Math.max(0, ...tiles.map((tile) => tile.delay));
-    const delayScale = longestDelay > 0
-      ? (timing.intakeEnd - timing.intakeStart - sinkEnd) / longestDelay
-      : 0;
     const smooth = THREE.MathUtils.smoothstep;
-    const tilt = new THREE.Quaternion();
     let wallStaged = false;
+    let prevT = 0;
 
     this.shuffleFrame = (elapsed) => {
-      const t = elapsed - start;
+      const t = Math.max(0, elapsed - start);
+      const dt = prevT === 0 ? 1 / 60 : Math.max(0, t - prevT);
+      prevT = t;
+
       const rise = smooth(t, timing.liftStart, timing.liftEnd);
       const slotsOpen = t >= timing.liftStart - 0.15;
       onFrame(t, rise, slotsOpen);
 
       if (!slotsOpen) {
-        for (const tile of tiles) {
-          const { root } = tile.ent;
-          const scatter = smooth(t, timing.plateRaiseEnd, timing.scatterEnd);
-          const intake = t - timing.intakeStart - tile.delay * delayScale;
-          const slide = smooth(intake, 0, 0.48);
-          const sink = smooth(intake, 0.44, sinkEnd);
-          root.visible = sink < 1;
-          root.position.lerpVectors(tile.from, tile.pos, scatter);
-          root.position.y += Math.sin(scatter * Math.PI) * 0.12;
-          root.position.lerp(tile.lip, slide).lerp(tile.end, sink);
-          root.quaternion.slerpQuaternions(tile.rotation, tile.flat, scatter);
-          tilt.setFromAxisAngle(tile.slopeAxis, -Math.sin(sink * Math.PI * 0.8) * 0.66);
-          root.quaternion.premultiply(tilt);
-          root.scale.setScalar(THREE.MathUtils.lerp(tile.scale, 1, scatter));
-        }
+        runner.step(t, dt);
       } else {
         if (!wallStaged) {
           wallStaged = true;
+          if (this.activePhysicsRunner) {
+            this.activePhysicsRunner.dispose();
+            this.activePhysicsRunner = null;
+          }
           for (const ent of this.entities) ent.root.visible = false;
           for (const { ent, target } of stagedWall) {
             ent.tileMesh.material = blank;
@@ -326,6 +318,10 @@ export class PhysicalTilePool {
 
       if (t >= timing.end) {
         this.shuffleFrame = null;
+        if (this.activePhysicsRunner) {
+          this.activePhysicsRunner.dispose();
+          this.activePhysicsRunner = null;
+        }
         for (const material of clippedMaterials) material.clippingPlanes = null;
         this.syncDescriptors(wall, { ...options, hoveredHandIndex: null, touchSelectedHandIndex: null });
         done();
@@ -468,6 +464,9 @@ export class PhysicalTilePool {
       }
 
     }
+    this.tilesFlying =
+      Boolean(this.shuffleFrame) ||
+      this.entities.some((ent) => ent.root.visible && ent.flightElapsed < 1);
   }
 
   /** 更新单帧悬停高度微调与所有实体牌的弹簧/抛物线插值 */
@@ -484,6 +483,7 @@ export class PhysicalTilePool {
   ): void {
     this.chickenFinish.time.value=elapsed;
     this.tilesMoving = Boolean(this.shuffleFrame);
+    this.tilesFlying = Boolean(this.shuffleFrame);
     this.decorationsMoving = false;
     if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
@@ -527,6 +527,9 @@ export class PhysicalTilePool {
       // 抛物线跨区飞行或平滑阻尼就位
       if (ent.flightElapsed < 1) {
         ent.flightElapsed = Math.min(1, ent.flightElapsed + dt / ent.flightDuration);
+        if (ent.flightElapsed < 1) {
+          this.tilesFlying = true;
+        }
         const p = Math.max(0,ent.flightElapsed);
         if (ent.insertion) {
           // 原地抬高越过邻牌，水平移到槽位正上方，再垂直落下。
@@ -578,5 +581,8 @@ export class PhysicalTilePool {
     if (!pointerPlaced) {
       this.latestPointer.visible = false;
     }
+    this.tilesFlying =
+      Boolean(this.shuffleFrame) ||
+      this.entities.some((ent) => ent.root.visible && ent.flightElapsed < 1);
   }
 }

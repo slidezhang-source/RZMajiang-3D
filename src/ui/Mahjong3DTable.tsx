@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { cardEq, cardKey, cardName, type Card } from '@engine/types/card';
+import type { Action } from '@engine/types/action';
+import type { PlayerId } from '@engine/types/game';
 import { validateExchangeCards } from '@engine/config/exchange';
 import { chooseExchange } from '@engine/agent/exchange';
 import { DEFAULT_AGENT_STRATEGY } from '@engine/agent/types';
@@ -29,11 +32,83 @@ import {
   computeTingAnalysis,
   resolveTableSide,
 } from '../core/selectors';
+import {
+  createUniformCoins,
+  loadConfiguredInitialCoins,
+  loadSessionPlayerCoins,
+  normalizeCoinsAmount,
+  saveConfiguredInitialCoins,
+  saveSessionPlayerCoins,
+  zeroPlayerCoins,
+  type PlayerCoinsMap,
+  type StoredPlayerCoinsSession,
+} from '../core/playerCoins';
 import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
 import { MahjongWorld } from '../world/MahjongWorld';
 import './hud.css';
+
+const COIN_PRESETS = [100, 200, 500, 1000] as const;
+
+function InitialCoinsPortalField({
+  value,
+  onChange,
+  variant,
+}: {
+  value: number;
+  onChange: (next: number) => void;
+  variant: 'start' | 'lobby';
+}) {
+  const [slot] = useState(() => document.createElement('div'));
+  useLayoutEffect(() => {
+    if (variant !== 'start') return;
+    const form = document.querySelector('form[aria-label="入座 · 开局"]');
+    const actions = form?.firstElementChild;
+    if (actions) {
+      actions.after(slot);
+    }
+    return () => slot.remove();
+  }, [slot, variant]);
+
+  const content = (
+    <div className={`rz3d-coin-config ${variant === 'lobby' ? 'is-lobby' : 'is-start'}`}>
+      <div className="rz3d-coin-config-head">
+        <label htmlFor={`rz3d-init-coins-${variant}`}>
+          <span className="rz3d-coin-icon" aria-hidden="true" />
+          初始金币
+        </label>
+        <small>默认 200 · 主动退出游戏清零</small>
+      </div>
+      <div className="rz3d-coin-config-controls">
+        <input
+          id={`rz3d-init-coins-${variant}`}
+          type="number"
+          min={0}
+          max={999999}
+          step={50}
+          value={value}
+          aria-label="初始金币数量"
+          onChange={(e) => onChange(normalizeCoinsAmount(e.target.value, 0))}
+        />
+        <div className="rz3d-coin-presets" role="group" aria-label="初始金币快捷选择">
+          {COIN_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className={value === preset ? 'is-active' : ''}
+              onClick={() => onChange(preset)}
+            >
+              {preset}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  return variant === 'start' ? createPortal(content, slot) : content;
+}
 
 type TablePopup =
   | 'snapshot'
@@ -100,6 +175,26 @@ export default function Mahjong3DTable() {
   const urlRoomCode = useMemo(() => readUrlRoomCode(), []);
 
   const [shuffling, setShuffling] = useState(false);
+  const [tilesFlying, setTilesFlying] = useState(false);
+  const [effectBusy, setEffectBusy] = useState(false);
+  const tilesFlyingRef = useRef(false);
+  const effectBusyRef = useRef(false);
+  const [pendingAction, setPendingAction] = useState<{
+    action: Action;
+    decisionId: number | null;
+  } | null>(null);
+  const pendingActionRef = useRef<{
+    action: Action;
+    decisionId: number | null;
+  } | null>(null);
+  const handleTileFlightChange = useCallback((active: boolean) => {
+    tilesFlyingRef.current = active;
+    setTilesFlying(active);
+  }, []);
+  const handleEffectBusyChange = useCallback((busy: boolean) => {
+    effectBusyRef.current = busy;
+    setEffectBusy(busy);
+  }, []);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
@@ -232,10 +327,86 @@ export default function Mahjong3DTable() {
   const worldRef = useRef<MahjongWorld | null>(null);
   const trackerRef = useRef(new TileIdentityTracker());
 
+  const animationBusy =
+    shuffling ||
+    state.phase === 'dealing' ||
+    Boolean(state.exchangeAnimation) ||
+    state.gameEffects.length > 0 ||
+    effectBusy ||
+    tilesFlying;
+
+  const isAnimationBusyNow = useCallback(
+    () =>
+      shuffling ||
+      state.phase === 'dealing' ||
+      Boolean(state.exchangeAnimation) ||
+      state.gameEffects.length > 0 ||
+      effectBusyRef.current ||
+      tilesFlyingRef.current ||
+      Boolean(worldRef.current?.isTileAnimationActive()),
+    [shuffling, state.phase, state.exchangeAnimation, state.gameEffects.length],
+  );
+
+  // 动画播放完成之前，前端将出牌/动作挂起；待动画完全结束后再提交给引擎
+  const submitAction = useCallback(
+    (action: Action) => {
+      if (isAnimationBusyNow()) {
+        if (pendingActionRef.current) return;
+        const queued = { action, decisionId: state.decisionId };
+        pendingActionRef.current = queued;
+        setPendingAction(queued);
+        setHoveredHandCard(null);
+        return;
+      }
+      performAction(action);
+    },
+    [isAnimationBusyNow, performAction, state.decisionId],
+  );
+
+  useEffect(() => {
+    if (tableInactive) {
+      pendingActionRef.current = null;
+      setPendingAction(null);
+      return;
+    }
+    const pending = pendingActionRef.current;
+    if (!pending) return;
+
+    const validForExchange =
+      pending.action.type === 'exchange' && Boolean(state.exchange) && !state.exchangeAnimation;
+    const validForDecision =
+      pending.action.type !== 'exchange' &&
+      !trusteeshipEnabled &&
+      state.waitingForHuman &&
+      state.decisionId === pending.decisionId;
+
+    if (!validForExchange && !validForDecision) {
+      pendingActionRef.current = null;
+      setPendingAction(null);
+      return;
+    }
+
+    if (animationBusy || worldRef.current?.isTileAnimationActive()) return;
+
+    pendingActionRef.current = null;
+    setPendingAction(null);
+    performAction(pending.action);
+  }, [
+    animationBusy,
+    tableInactive,
+    trusteeshipEnabled,
+    state.waitingForHuman,
+    state.decisionId,
+    state.exchange,
+    state.exchangeAnimation,
+    pendingAction,
+    performAction,
+  ]);
+
   // 保持最新动作回调供 Three.js 射线事件读取，避免频繁重绑 WebGL
   const triggerHandlerRef = useRef<(meta: TileInteractionMeta) => void>(() => {});
   triggerHandlerRef.current = (meta: TileInteractionMeta) => {
-    if (!meta.canPlay) return;
+    if (!meta.canPlay || pendingActionRef.current) return;
     if (meta.mode === 'exchange') {
       setExchangeError('');
       setExchangeSelected((prev) =>
@@ -247,16 +418,22 @@ export default function Mahjong3DTable() {
     }
     if (meta.mode === 'bao_ting') {
       const act = interaction.baoTingActions.find((a) => cardEq(a.card, meta.card));
-      if (act) performAction(act);
+      if (act) submitAction(act);
       return;
     }
     const discardAct = interaction.legalDiscards.find((a) => cardEq(a.card, meta.card));
-    if (discardAct) performAction(discardAct);
+    if (discardAct) submitAction(discardAct);
   };
 
   useEffect(() => {
     if (tableInactive) {
       setShuffling(false);
+      tilesFlyingRef.current = false;
+      setTilesFlying(false);
+      effectBusyRef.current = false;
+      setEffectBusy(false);
+      pendingActionRef.current = null;
+      setPendingAction(null);
       if (worldRef.current) {
         worldRef.current.dispose();
         worldRef.current = null;
@@ -271,6 +448,7 @@ export default function Mahjong3DTable() {
     const world = new MahjongWorld(host, {
       onHoverCardChange: (card) => setHoveredHandCard(card),
       onTileTrigger: (meta) => triggerHandlerRef.current(meta),
+      onTileFlightChange: handleTileFlightChange,
     });
     world.setCameraMode(cameraMode);
     world.setTileSize(tileSize);
@@ -397,11 +575,127 @@ export default function Mahjong3DTable() {
     settlementVisuals.hasSettlement,
   ]);
 
+  const [configuredInitialCoins, setConfiguredInitialCoins] = useState<number>(() =>
+    loadConfiguredInitialCoins(),
+  );
+  const [coinsSession, setCoinsSession] = useState<StoredPlayerCoinsSession>(() =>
+    loadSessionPlayerCoins(),
+  );
+  const [liveCoinDeltas, setLiveCoinDeltas] = useState<PlayerCoinsMap | null>(null);
+  const wasWaitingOnlineRef = useRef(false);
+
+  const handleChangeInitialCoins = useCallback((next: number) => {
+    const saved = saveConfiguredInitialCoins(next);
+    setConfiguredInitialCoins(saved);
+  }, []);
+
+  const initCoinsForNewGame = useCallback(
+    (amount: number) => {
+      const normalized = normalizeCoinsAmount(amount);
+      const next: StoredPlayerCoinsSession = {
+        initialCoins: normalized,
+        balances: createUniformCoins(normalized),
+        settledRoundId: null,
+      };
+      saveSessionPlayerCoins(next);
+      setCoinsSession(next);
+      setLiveCoinDeltas(null);
+    },
+    [],
+  );
+
+  const clearCoinsOnExit = useCallback(() => {
+    const cleared: StoredPlayerCoinsSession = {
+      initialCoins: configuredInitialCoins,
+      balances: zeroPlayerCoins(),
+      settledRoundId: null,
+    };
+    saveSessionPlayerCoins(cleared);
+    setCoinsSession(cleared);
+    setLiveCoinDeltas(null);
+    worldRef.current?.syncCoinStacks({});
+  }, [configuredInitialCoins]);
+
   // 累计本人总得分
   const cumulativeSelfScore = useMemo(
     () => scoreLedger.games.reduce((total, game) => total + game.scores[state.selfPlayerId], 0),
     [scoreLedger.games, state.selfPlayerId],
   );
+
+  const displayedCoins: PlayerCoinsMap = useMemo(
+    () => ({
+      0: coinsSession.balances[0] + (liveCoinDeltas?.[0] ?? 0),
+      1: coinsSession.balances[1] + (liveCoinDeltas?.[1] ?? 0),
+      2: coinsSession.balances[2] + (liveCoinDeltas?.[2] ?? 0),
+      3: coinsSession.balances[3] + (liveCoinDeltas?.[3] ?? 0),
+    }),
+    [coinsSession.balances, liveCoinDeltas],
+  );
+
+  // 联机大厅进入对局时按配置初始化每名玩家金币
+  useEffect(() => {
+    if (!isOnline) {
+      wasWaitingOnlineRef.current = false;
+      return;
+    }
+    if (showOnlineLobby) {
+      wasWaitingOnlineRef.current = true;
+      return;
+    }
+    if (wasWaitingOnlineRef.current) {
+      wasWaitingOnlineRef.current = false;
+      initCoinsForNewGame(configuredInitialCoins);
+    }
+  }, [isOnline, showOnlineLobby, configuredInitialCoins, initCoinsForNewGame]);
+
+  // 本局结算演出完成后，将净增减正式落账到各玩家金币余额
+  useEffect(() => {
+    if (!state.settlement || !settlementVisuals.settlementReady) return;
+    const roundKey = [
+      state.settlement.dealer,
+      state.settlement.huPlayer ?? 'liuju',
+      state.settlement.totals[0],
+      state.settlement.totals[1],
+      state.settlement.totals[2],
+      state.settlement.totals[3],
+      state.logEntries.length,
+    ].join(':');
+    if (coinsSession.settledRoundId === roundKey) return;
+
+    const totals = state.settlement.totals;
+    const nextBalances: PlayerCoinsMap = {
+      0: coinsSession.balances[0] + totals[0],
+      1: coinsSession.balances[1] + totals[1],
+      2: coinsSession.balances[2] + totals[2],
+      3: coinsSession.balances[3] + totals[3],
+    };
+    const nextSession: StoredPlayerCoinsSession = {
+      initialCoins: coinsSession.initialCoins,
+      balances: nextBalances,
+      settledRoundId: roundKey,
+    };
+    saveSessionPlayerCoins(nextSession);
+    setCoinsSession(nextSession);
+    setLiveCoinDeltas(null);
+  }, [
+    state.settlement,
+    settlementVisuals.settlementReady,
+    state.logEntries.length,
+    coinsSession,
+  ]);
+
+  // 同步四家桌面 3D 金币堆
+  useEffect(() => {
+    const world = worldRef.current;
+    if (!world || tableInactive) return;
+    const ids = state.players.map((p) => p.id);
+    const bySide: Partial<Record<TableSide, number>> = {};
+    for (const p of state.players) {
+      const side = resolveTableSide(ids, state.selfPlayerId, p.id);
+      bySide[side] = displayedCoins[p.id];
+    }
+    world.syncCoinStacks(bySide);
+  }, [tableInactive, state.players, state.selfPlayerId, displayedCoins]);
 
   // --- 联机等待大厅（创建 / 加入房间 / 席位准备 / 规则配置） ---
   if (showOnlineLobby) {
@@ -418,6 +712,11 @@ export default function Mahjong3DTable() {
             </button>
           </div>
         )}
+        <InitialCoinsPortalField
+          value={configuredInitialCoins}
+          onChange={handleChangeInitialCoins}
+          variant="lobby"
+        />
         <OnlineLobbyPanel
           lobby={online.lobby}
           onCreateRoom={online.createRoom}
@@ -430,19 +729,31 @@ export default function Mahjong3DTable() {
           onSetGameRules={online.setGameRules}
           onSetExchangeRules={online.setExchangeRules}
           onSetAIInterval={online.setAIInterval}
-          onLeave={leaveOnlineRoom}
-          onBack={exitOnlineMode}
+          onLeave={() => {
+            clearCoinsOnExit();
+            leaveOnlineRoom();
+          }}
+          onBack={() => {
+            clearCoinsOnExit();
+            exitOnlineMode();
+          }}
         />
       </div>
     );
   }
 
-  // --- 开局首页大厅（100% 原生黔中牌室大厅 + 种子 + 规则速查 + 四维规则编辑器） ---
+  // --- 开局首页大厅（100% 原生黔中牌室大厅 + 种子 + 规则速查 + 四维规则编辑器 + 初始金币配置） ---
   if (!isOnline && state.phase === 'idle') {
     return (
       <div style={{ width: '100%', height: '100%', overflow: 'auto' }}>
+        <InitialCoinsPortalField
+          value={configuredInitialCoins}
+          onChange={handleChangeInitialCoins}
+          variant="start"
+        />
         <GameStartPanel
           onStart={(options) => {
+            initCoinsForNewGame(configuredInitialCoins);
             void startNewGame(options);
           }}
           onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
@@ -529,6 +840,8 @@ export default function Mahjong3DTable() {
           effect={state.gameEffects[0]}
           selfPlayerId={state.selfPlayerId}
           onComplete={dismissGameEffect}
+          onBusyChange={handleEffectBusyChange}
+          onCoinDeltas={setLiveCoinDeltas}
         />
 
         {/* 顶部工具与 3D 机位控制栏 */}
@@ -719,6 +1032,13 @@ export default function Mahjong3DTable() {
                 <span className="rz3d-mini-seal rz3d-seal-offline">断线</span>
               )}
               <span style={{ color: '#9fb8ae', fontSize: 11.5 }}>{p.handCount}张</span>
+              <span
+                className={`rz3d-seat-coins ${liveCoinDeltas && liveCoinDeltas[p.id] !== 0 ? 'is-updating' : ''}`}
+                aria-label={`金币 ${displayedCoins[p.id]}`}
+              >
+                <span className="rz3d-coin-icon" aria-hidden="true" />
+                <b>{displayedCoins[p.id]}</b>
+              </span>
             </div>
           );
         })}
@@ -738,6 +1058,13 @@ export default function Mahjong3DTable() {
           {state.exchangeAnimation && exchangeDirectionText && (
             <div className="rz3d-status-chip">
               {exchangeDirectionText} · 换入 {state.exchangeAnimation.incoming.length} 张正在理牌
+            </div>
+          )}
+          {pendingAction && (
+            <div className="rz3d-status-chip" role="status">
+              {'card' in pendingAction.action && pendingAction.action.card
+                ? `已选 ${cardName(pendingAction.action.card)}，等待动画播完出牌…`
+                : '动画播放中，已挂起操作等待提交…'}
             </div>
           )}
           {settlementVisuals.settlementReady && openPopup !== 'settlement' && (
@@ -789,8 +1116,8 @@ export default function Mahjong3DTable() {
                   <button
                     type="button"
                     className="rz3d-btn"
-                    disabled={exchangeLocked}
-                    onClick={() => performAction({ type: 'exchange', cards: [] })}
+                    disabled={exchangeLocked || Boolean(pendingAction)}
+                    onClick={() => submitAction({ type: 'exchange', cards: [] })}
                   >
                     不换牌
                   </button>
@@ -798,9 +1125,9 @@ export default function Mahjong3DTable() {
                 <button
                   type="button"
                   className="rz3d-btn rz3d-btn-gold"
-                  disabled={exchangeLocked || Boolean(exchangeValidationReason)}
+                  disabled={exchangeLocked || Boolean(exchangeValidationReason) || Boolean(pendingAction)}
                   onClick={() =>
-                    performAction({ type: 'exchange', cards: selectedExchangeCards })
+                    submitAction({ type: 'exchange', cards: selectedExchangeCards })
                   }
                 >
                   确认换牌
@@ -838,13 +1165,14 @@ export default function Mahjong3DTable() {
             availableActions={state.availableActions}
             waitingForHuman={
               !trusteeshipEnabled &&
+              !pendingAction &&
               state.waitingForHuman &&
               !state.exchangeAnimation &&
               !state.exchange
             }
             promptMode={state.promptMode}
             aiHint={aiHint}
-            onAction={performAction}
+            onAction={submitAction}
             baoTingDecision={interaction.baoTingDecision}
             onBaoTingDecision={(value) =>
               setBaoTingChoice({
@@ -941,6 +1269,7 @@ export default function Mahjong3DTable() {
               selfPlayerId={state.selfPlayerId}
               specialChicken={state.specialChicken}
               onNewGame={() => {
+                setLiveCoinDeltas(null);
                 if (isOnline) {
                   closePopup();
                   online.rematch();
@@ -1026,6 +1355,7 @@ export default function Mahjong3DTable() {
             onCancel={closePopup}
             onConfirm={() => {
               closePopup();
+              clearCoinsOnExit();
               returnToStart();
             }}
           />
@@ -1047,7 +1377,7 @@ export default function Mahjong3DTable() {
               <span className="rz3d-exit-eyebrow">退出联机房间</span>
               <h2 id="online-exit-title">确定退出当前联机对局？</h2>
               <p id="online-exit-desc">
-                退出后将离开房间并放弃断线重连资格，本局剩余操作将由服务器托管代打。
+                退出后将离开房间并放弃断线重连资格，本局金币数量将全部清零。
               </p>
               <div className="rz3d-exit-actions">
                 <button type="button" className="rz3d-btn" onClick={closePopup}>
@@ -1058,6 +1388,7 @@ export default function Mahjong3DTable() {
                   className="rz3d-btn rz3d-btn-danger"
                   onClick={() => {
                     closePopup();
+                    clearCoinsOnExit();
                     leaveOnlineRoom();
                   }}
                 >

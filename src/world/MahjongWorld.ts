@@ -3,7 +3,7 @@ import type { Action } from '../preview/ink';
 import { createHu3DEffects, type Hu3DCueId } from '../preview/hu3d';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { cardEq, type Card } from '@engine/types/card';
+import type { Card } from '@engine/types/card';
 import type { PlayerId } from '@engine/types/game';
 import type { GameEffect } from '@rz-client/state/gameReducer';
 import type {
@@ -20,12 +20,14 @@ import { shuffleTimeline } from './ShuffleTimeline';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { BaoTingSpotlight, type BaoTingCue } from './BaoTingSpotlight';
 import { ChickenFinish } from './ChickenFinish';
-import { createScoreCoins } from './ScoreCoins';
+import { PlayerCoinStacks } from './ScoreCoins';
+import { Settlement3DStage } from './Settlement3D';
 import { SpatialAudioManager } from './AudioManager';
 
 export interface MahjongWorldCallbacks {
   onHoverCardChange: (card: Card | null) => void;
   onTileTrigger: (meta: TileInteractionMeta) => void;
+  onTileFlightChange?: (active: boolean) => void;
 }
 
 const CAMERA_PRESETS: Record<CameraViewMode, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
@@ -60,6 +62,7 @@ export class MahjongWorld {
   private readonly audio = new SpatialAudioManager();
   private readonly tilePool: PhysicalTilePool;
   private readonly chickenFinish = new ChickenFinish();
+  private readonly coinStacks = new PlayerCoinStacks();
   private readonly baseBgColor = new THREE.Color(0x091c19);
   private readonly dimBgColor = new THREE.Color(0x010404);
   private ambientLight!: THREE.AmbientLight;
@@ -100,6 +103,7 @@ export class MahjongWorld {
   private nextFrameAt = 0;
   private lastFrameAt = 0;
   private wasAnimating = false;
+  private wasTilesFlying = false;
   private warmedSpotlight = false;
   private readonly adaptiveResolution = window.matchMedia('(pointer: coarse)').matches;
   private qualitySampleMs = 0;
@@ -146,8 +150,15 @@ export class MahjongWorld {
     this.setupLights();
     this.hu3d = createHu3DEffects(this.tilePool.factory);
     this.hu3d.group.visible = false;
+    this.settlement3d = new Settlement3DStage(this.tilePool.factory, this.chickenFinish);
     this.scene.add(this.tableEnv.group);
-    this.scene.add(this.tilePool.group, this.baoTingLight.group, this.hu3d.group);
+    this.scene.add(
+      this.tilePool.group,
+      this.baoTingLight.group,
+      this.hu3d.group,
+      this.settlement3d.group,
+      this.coinStacks.group,
+    );
 
     this.bindEvents();
     this.requestFrame();
@@ -372,9 +383,7 @@ export class MahjongWorld {
 
   private pieces?: ReturnType<typeof createActionPieces>;
   private readonly hu3d: ReturnType<typeof createHu3DEffects>;
-  private fanJiGroup?: THREE.Group;
-  private fanJiTiles: THREE.Mesh[] = [];
-  private activeCoins?: ReturnType<typeof createScoreCoins>;
+  private readonly settlement3d: Settlement3DStage;
 
   startAction(side: TableSide, card: Card, sourceSide?: TableSide) {
     const pieces=this.pieces??=createActionPieces(this.tilePool.factory);
@@ -437,88 +446,63 @@ export class MahjongWorld {
     };
   }
 
-  /** 在翻鸡阶段将翻牌与翻出的鸡牌以 3D 实体牌形式抛翻至桌面中央 */
+  /** 翻牌与翻牌鸡纯 3D 展示（含金鸡压暗聚光） */
   startFanJi(flippedCard: Card, chickenCards: Card[], goldCards: Card[]) {
-    const group = (this.fanJiGroup ??= new THREE.Group());
-    const cards = [flippedCard, ...chickenCards];
-    while (this.fanJiTiles.length < cards.length) {
-      const m = new THREE.Mesh(
-        this.tilePool.factory.geometry,
-        this.tilePool.factory.getMaterials(flippedCard),
-      );
-      m.castShadow = m.receiveShadow = true;
-      group.add(m);
-      this.fanJiTiles.push(m);
-    }
-    const goldIndices = new Set<number>();
-    cards.forEach((c, i) => {
-      const mesh = this.fanJiTiles[i];
-      mesh.visible = false;
-      const isGold = i > 0 && goldCards.some((g) => cardEq(g, c));
-      const base = this.tilePool.factory.getMaterials(c);
-      if (isGold) {
-        goldIndices.add(i);
-        mesh.material = this.chickenFinish.apply(base, 'chicken_gold');
-      } else {
-        mesh.material = base;
-      }
-    });
-    for (let i = cards.length; i < this.fanJiTiles.length; i++) {
-      this.fanJiTiles[i].visible = false;
-    }
-    this.scene.add(group);
+    const session = this.settlement3d.startFanJi(
+      flippedCard,
+      chickenCards,
+      goldCards,
+      (dim) => this.applySceneDim(dim),
+    );
     this.requestFrame();
-    const origin = new THREE.Vector3(0, 0.75, 0);
-    const dest = new THREE.Vector3(0, 0.22, 0);
-    const smooth = THREE.MathUtils.smoothstep;
     return {
-      render: (elapsedMs: number) => {
-        this.chickenFinish.time.value = elapsedMs / 1000;
-        cards.forEach((_, i) => {
-          const mesh = this.fanJiTiles[i];
-          const start = i === 0 ? 0 : 700 + (i - 1) * 160;
-          if (elapsedMs < start) {
-            mesh.visible = false;
-            return;
-          }
-          mesh.visible = true;
-          const u = smooth(elapsedMs, start, start + 520);
-          dest.set((i - (cards.length - 1) / 2) * 0.62, 0.22, 0);
-          mesh.position.lerpVectors(origin, dest, u);
-          mesh.position.y += Math.sin(Math.PI * u) * 0.85;
-          mesh.rotation.set(Math.PI / 2 - Math.PI * u, 0, 0);
-          if (goldIndices.has(i)) {
-            mesh.scale.setScalar(1.06 + 0.04 * Math.sin(elapsedMs * 0.008));
-          } else {
-            mesh.scale.setScalar(1);
-          }
-        });
-      },
+      render: (elapsedMs: number) => session.render(elapsedMs),
       close: () => {
-        group.removeFromParent();
+        session.close();
         this.renderer.shadowMap.needsUpdate = true;
         this.requestFrame();
       },
     };
   }
 
-  /** 在牌型收付/鸡杠两两结算时于牌桌中央抛洒 3D 金币流 */
-  startScoreCoins(effect: GameEffect, seatOfPlayer: (id: PlayerId) => TableSide) {
-    this.activeCoins?.dispose();
-    const coins = createScoreCoins(effect, (id) => seatOfPlayer(id as PlayerId));
-    this.activeCoins = coins;
-    this.scene.add(coins.coins);
+  /** 全桌捉鸡纯 3D 扫桌波纹与鸡牌陈列 */
+  startCatchJi(jiCards: Card[], goldCards: Card[]) {
+    const session = this.settlement3d.startCatchJi(
+      jiCards,
+      goldCards,
+      () => this.tilePool.countCaughtChickens(),
+    );
     this.requestFrame();
     return {
-      render: (elapsedMs: number) => {
-        coins.coins.visible = true;
-        coins.update(elapsedMs);
-      },
+      render: (elapsedMs: number) => session.render(elapsedMs),
       close: () => {
-        if (this.activeCoins === coins) {
-          this.activeCoins = undefined;
-        }
-        coins.dispose();
+        session.close();
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestFrame();
+      },
+    };
+  }
+
+  /** 更新四家桌面 3D 金币堆显示（退出或归零时清空） */
+  syncCoinStacks(coinsBySide: Partial<Record<TableSide, number>>): void {
+    this.coinStacks.update(coinsBySide);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.requestFrame();
+  }
+
+  /** 牌型分 / 鸡杠分 / 两两结算金币流纯 3D 展示 */
+  startScoreSettlement(
+    effect: GameEffect,
+    seatOfPlayer: (id: PlayerId) => TableSide,
+    onCoinDeltas?: (deltas: Record<PlayerId, number>) => void,
+  ) {
+    const session = this.settlement3d.startScore(effect, seatOfPlayer, onCoinDeltas);
+    if (!session) return null;
+    this.requestFrame();
+    return {
+      render: (elapsedMs: number) => session.render(elapsedMs),
+      close: () => {
+        session.close();
         this.renderer.shadowMap.needsUpdate = true;
         this.requestFrame();
       },
@@ -610,16 +594,27 @@ export class MahjongWorld {
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
   }
 
+  isTileAnimationActive(): boolean {
+    return this.machineActive || this.tilePool.tilesFlying;
+  }
+
+  private notifyTileFlight(): void {
+    const active = this.isTileAnimationActive();
+    if (active !== this.wasTilesFlying) {
+      this.wasTilesFlying = active;
+      this.callbacks.onTileFlightChange?.(active);
+    }
+  }
+
   shuffle(wall: PhysicalTileDescriptor[], mix: boolean, done: () => void): void {
     if (this.machineActive) return;
     this.requestFrame();
     this.machineActive = true;
+    this.notifyTileFlight();
     this.baoTingLight.setCue(null, this.clock.elapsedTime);
     this.hu3d.group.visible = false;
     this.applySceneDim(0);
-    this.activeCoins?.dispose();
-    this.activeCoins = undefined;
-    this.fanJiGroup?.removeFromParent();
+    this.settlement3d.reset();
     this.controls.enabled = false;
     this.dragState = null;
     this.renderer.domElement.style.cursor = 'default';
@@ -637,19 +632,26 @@ export class MahjongWorld {
     const timing = shuffleTimeline(mix);
     this.stopMachineSound = this.audio.playShuffleMachine(timing, mix);
     const smooth = THREE.MathUtils.smoothstep;
-    this.tilePool.shuffle(wall, this.clock.getElapsedTime(), timing, (t, rise, slotsOpen) => {
-      const raise = smooth(t, 0, timing.plateRaiseEnd);
-      const close = smooth(t, timing.plateCloseStart, timing.plateCloseEnd);
-      const plateOffset = 0.62 * raise * (1 - close);
-      this.tableEnv.moveMachine(plateOffset, rise, slotsOpen);
-    }, () => {
-      this.tableEnv.endMachineShuffle();
-      this.stopMachineSound?.();
-      this.stopMachineSound = undefined;
-      this.machineActive = false;
-      this.controls.enabled = this.cameraMode === 'free';
-      done();
-    });
+    this.tilePool.shuffle(
+      wall,
+      this.clock.getElapsedTime(),
+      timing,
+      (t, rise, slotsOpen) => {
+        const raise = smooth(t, 0, timing.plateRaiseEnd);
+        const close = smooth(t, timing.plateCloseStart, timing.plateCloseEnd);
+        const plateOffset = 0.62 * raise * (1 - close);
+        this.tableEnv.moveMachine(plateOffset, rise, slotsOpen);
+      },
+      () => {
+        this.tableEnv.endMachineShuffle();
+        this.stopMachineSound?.();
+        this.stopMachineSound = undefined;
+        this.machineActive = false;
+        this.controls.enabled = this.cameraMode === 'free';
+        this.notifyTileFlight();
+        done();
+      },
+    );
   }
 
   /** 由 React 状态层推送全桌同步快照 */
@@ -682,6 +684,7 @@ export class MahjongWorld {
       tileSize: this.tileSize,
       elapsed,
     });
+    this.notifyTileFlight();
     this.renderer.shadowMap.needsUpdate = true;
     this.requestFrame();
     // Lighting variants depend on the number of visible lights. Start compiling
@@ -691,13 +694,16 @@ export class MahjongWorld {
       const group = this.baoTingLight.group;
       const visible = group.visible;
       const huVisible = this.hu3d.group.visible;
+      const settleVisible = this.settlement3d.group.visible;
       group.visible = true;
       this.hu3d.group.visible = true;
+      this.settlement3d.group.visible = true;
       try {
         void this.renderer.compileAsync(this.scene, this.camera);
       } finally {
         group.visible = visible;
         this.hu3d.group.visible = huVisible;
+        this.settlement3d.group.visible = settleVisible;
       }
     }
   }
@@ -766,6 +772,7 @@ export class MahjongWorld {
       dragOffsetWorld: this.dragState?.moved ? this.dragState.offsetWorld : null,
       tileSize: this.tileSize,
     });
+    this.notifyTileFlight();
 
     let cameraMoving = false;
     if (!holdCamera) {
@@ -783,15 +790,13 @@ export class MahjongWorld {
 
     const action = this.pieces?.group.parent === this.scene;
     const hu3dPlaying = this.hu3d.group.visible;
-    const fanJiPlaying = this.fanJiGroup?.parent === this.scene;
-    const coinsPlaying = this.activeCoins?.coins.parent === this.scene;
+    const settlement3dPlaying = this.settlement3d.group.visible;
     if (
       this.tilePool.tilesMoving ||
       holdCamera ||
       (action && this.pieces?.tiles.some(tile => tile.visible)) ||
       hu3dPlaying ||
-      fanJiPlaying ||
-      coinsPlaying
+      settlement3dPlaying
     ) {
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -801,8 +806,7 @@ export class MahjongWorld {
       holdCamera ||
       action ||
       hu3dPlaying ||
-      fanJiPlaying ||
-      coinsPlaying ||
+      settlement3dPlaying ||
       spotlightMoving ||
       cameraMoving ||
       this.tableEnv.seaFlowing;
@@ -826,11 +830,12 @@ export class MahjongWorld {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerup', this.onPointerUp);
     this.stopMachineSound?.();
+    this.tilePool.cancelShuffle();
     this.tableEnv.endMachineShuffle();
     this.baoTingLight.dispose();
     this.hu3d.dispose();
-    this.activeCoins?.dispose();
-    this.fanJiGroup?.removeFromParent();
+    this.settlement3d.dispose();
+    this.coinStacks.dispose();
     this.controls.dispose();
     this.renderer.dispose();
     this.audio.dispose();
