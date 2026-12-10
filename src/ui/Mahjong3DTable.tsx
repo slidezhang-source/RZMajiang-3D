@@ -370,7 +370,10 @@ export default function Mahjong3DTable() {
       activeSide,
       dealerSide,
       statusLabel,
-      seaActive: interaction.seaActive,
+      seaActive:
+        interaction.seaActive ||
+        currentEffect?.kind === 'sea_draw' ||
+        currentEffect?.kind === 'sea_discard',
       fanJiSpotlight,
       baoTingCue,
     });
@@ -517,6 +520,7 @@ export default function Mahjong3DTable() {
 
         <TableEffects
           worldRef={worldRef}
+          activeIds={activeIds}
           side={resolveTableSide(activeIds, state.selfPlayerId,
             (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
           settingsOpen={openPopup === 'settings'}
