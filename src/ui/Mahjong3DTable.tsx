@@ -126,6 +126,13 @@ function signedScore(score: number): string {
   return `${score > 0 ? '+' : ''}${score}`;
 }
 
+const COMPACT_SEATS_QUERY = '(max-width: 1200px), (max-height: 560px)';
+const OTHER_SEAT_SPECS = [
+  { side: 2 as const, posCls: 'rz3d-seat-top', sideLabel: '对家' },
+  { side: 3 as const, posCls: 'rz3d-seat-left', sideLabel: '左家' },
+  { side: 1 as const, posCls: 'rz3d-seat-right', sideLabel: '右家' },
+];
+
 export default function Mahjong3DTable() {
   const session = useTableSession();
   const {
@@ -198,6 +205,12 @@ export default function Mahjong3DTable() {
   }, []);
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsButtonRef = useRef<HTMLButtonElement>(null);
+  const [compactSeats, setCompactSeats] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(COMPACT_SEATS_QUERY).matches
+      : false,
+  );
+  const [seatsExpanded, setSeatsExpanded] = useState(false);
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('play');
   const [tileSize, setTileSize] = useState<TileSizeMode>(() => {
     try {
@@ -305,9 +318,22 @@ export default function Mahjong3DTable() {
   const tableInactive = !preparedWorld || showOnlineLobby || (!isOnline && state.phase === 'idle');
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(COMPACT_SEATS_QUERY);
+    const sync = () => {
+      setCompactSeats(mq.matches);
+      if (!mq.matches) setSeatsExpanded(false);
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
     if (tableInactive) {
       setOpenPopup(null);
       setToolsOpen(false);
+      setSeatsExpanded(false);
       setCameraMode('play');
     }
   }, [tableInactive]);
@@ -319,6 +345,9 @@ export default function Mahjong3DTable() {
       if (openPopup === 'snapshot' || openPopup === 'log' || openPopup === 'ting' || openPopup === 'debug') {
         setOpenPopup(null);
       }
+      if (seatsExpanded) {
+        setSeatsExpanded(false);
+      }
       if (toolsOpen && !openPopup) {
         closeTools();
         toolsButtonRef.current?.focus();
@@ -326,7 +355,7 @@ export default function Mahjong3DTable() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openPopup, toolsOpen, closeTools]);
+  }, [openPopup, seatsExpanded, toolsOpen, closeTools]);
 
   // 108 实体麻将牌持久化追踪器与 Three.js 世界挂载
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -1091,64 +1120,149 @@ export default function Mahjong3DTable() {
           </div>
         </header>
 
-        {/* 四家方位角标（自动适配四人 / 三丁拐 / 二丁拐，联机显示真实昵称与状态） */}
-        {(
-          [
-            [2, 'rz3d-seat-top'],
-            [3, 'rz3d-seat-left'],
-            [1, 'rz3d-seat-right'],
-            [0, 'rz3d-seat-bottom'],
-          ] as const
-        ).map(([side, posCls]) => {
-          const p = seatBySide.get(side);
-          if (!p) return null;
-          const isCurrent =
-            state.currentPlayer === p.id && !settlementVisuals.hasSettlement;
-          const seatInfo = isOnline ? room?.seats.find((s) => s?.playerId === p.id) : undefined;
-          const label = isOnline
-            ? p.id === state.selfPlayerId
-              ? `${seatInfo?.nickname ?? '你'}（你）`
-              : seatInfo?.nickname ?? p.name
-            : p.id === state.selfPlayerId
-            ? '你（南）'
-            : p.name;
-          const isOffline = Boolean(
-            isOnline && seatInfo && seatInfo.control !== 'bot' && !seatInfo.connected,
+        {/* 四家方位角标：大屏分置四边；小窗收拢至本家铭牌，点击从下往上展开其他玩家，点击任意位置收起 */}
+        {(() => {
+          const renderSeatBody = (
+            p: (typeof state.players)[number],
+            sideLabel?: string,
+          ) => {
+            const seatInfo = isOnline ? room?.seats.find((s) => s?.playerId === p.id) : undefined;
+            const label = isOnline
+              ? p.id === state.selfPlayerId
+                ? `${seatInfo?.nickname ?? '你'}（你）`
+                : seatInfo?.nickname ?? p.name
+              : p.id === state.selfPlayerId
+              ? '你（南）'
+              : p.name;
+            const isOffline = Boolean(
+              isOnline && seatInfo && seatInfo.control !== 'bot' && !seatInfo.connected,
+            );
+            const isBot = Boolean(isOnline && seatInfo?.control === 'bot');
+            const isTrusteeship = Boolean(isOnline && seatInfo?.trusteeship);
+            return (
+              <>
+                {sideLabel && <span className="rz3d-seat-side-tag">{sideLabel}</span>}
+                <span className="rz3d-seat-name">{label}</span>
+                {state.settlement?.dealer === p.id && (
+                  <span className="rz3d-mini-seal rz3d-seal-dealer">庄</span>
+                )}
+                {p.isBaoTing && (
+                  <span className="rz3d-mini-seal rz3d-seal-ting">听</span>
+                )}
+                {isTrusteeship && (
+                  <span className="rz3d-mini-seal rz3d-seal-trusteeship">托管</span>
+                )}
+                {isBot && (
+                  <span className="rz3d-mini-seal rz3d-seal-bot">AI</span>
+                )}
+                {isOffline && (
+                  <span className="rz3d-mini-seal rz3d-seal-offline">断线</span>
+                )}
+                <span className="rz3d-seat-cards-count">{p.handCount}张</span>
+                <span
+                  className={`rz3d-seat-coins ${liveCoinDeltas && liveCoinDeltas[p.id] !== 0 ? 'is-updating' : ''}`}
+                  aria-label={`金币 ${displayedCoins[p.id]}`}
+                >
+                  <span className="rz3d-coin-icon" aria-hidden="true" />
+                  <b>{displayedCoins[p.id]}</b>
+                </span>
+              </>
+            );
+          };
+
+          const otherSeats = OTHER_SEAT_SPECS.map((spec) => ({
+            ...spec,
+            player: seatBySide.get(spec.side) ?? null,
+          })).filter(
+            (item): item is (typeof OTHER_SEAT_SPECS)[number] & { player: (typeof state.players)[number] } =>
+              Boolean(item.player),
           );
-          const isBot = Boolean(isOnline && seatInfo?.control === 'bot');
-          const isTrusteeship = Boolean(isOnline && seatInfo?.trusteeship);
+          const selfPlayer = seatBySide.get(0) ?? null;
+          const selfIsCurrent = Boolean(
+            selfPlayer && state.currentPlayer === selfPlayer.id && !settlementVisuals.hasSettlement,
+          );
+          const otherHasTurn = otherSeats.some(
+            ({ player }) => state.currentPlayer === player.id && !settlementVisuals.hasSettlement,
+          );
+          const showDrawer = compactSeats && seatsExpanded && otherSeats.length > 0;
+
           return (
-            <div
-              key={p.id}
-              className={`rz3d-seat-pill ${posCls} ${isCurrent ? 'is-active' : ''}`}
-            >
-              <span>{label}</span>
-              {state.settlement?.dealer === p.id && (
-                <span className="rz3d-mini-seal rz3d-seal-dealer">庄</span>
+            <>
+              {!compactSeats &&
+                otherSeats.map(({ side, posCls, player }) => {
+                  const isCurrent =
+                    state.currentPlayer === player.id && !settlementVisuals.hasSettlement;
+                  return (
+                    <div
+                      key={player.id}
+                      className={`rz3d-seat-pill ${posCls} ${isCurrent ? 'is-active' : ''}`}
+                    >
+                      {renderSeatBody(player)}
+                    </div>
+                  );
+                })}
+
+              {showDrawer && (
+                <div
+                  className="rz3d-seats-backdrop"
+                  aria-hidden="true"
+                  onClick={() => setSeatsExpanded(false)}
+                />
               )}
-              {p.isBaoTing && (
-                <span className="rz3d-mini-seal rz3d-seal-ting">听</span>
+
+              {selfPlayer && (
+                <div className={`rz3d-seat-bottom-anchor ${showDrawer ? 'is-open' : ''}`}>
+                  {showDrawer && (
+                    <div
+                      className="rz3d-seats-drawer"
+                      role="region"
+                      aria-label="其他玩家信息"
+                      onClick={() => setSeatsExpanded(false)}
+                    >
+                      {otherSeats.map(({ player, sideLabel }) => {
+                        const isCurrent =
+                          state.currentPlayer === player.id && !settlementVisuals.hasSettlement;
+                        return (
+                          <div
+                            key={player.id}
+                            className={`rz3d-seat-drawer-row ${isCurrent ? 'is-active' : ''}`}
+                          >
+                            {renderSeatBody(player, sideLabel)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {compactSeats && otherSeats.length > 0 ? (
+                    <button
+                      type="button"
+                      className={`rz3d-seat-pill rz3d-seat-bottom is-collapsible ${selfIsCurrent ? 'is-active' : ''}`}
+                      aria-expanded={showDrawer}
+                      aria-label={`${showDrawer ? '收起' : '展开'}其他玩家信息`}
+                      onClick={() => setSeatsExpanded((cur) => !cur)}
+                    >
+                      {renderSeatBody(selfPlayer)}
+                      <span className="rz3d-seat-expand-hint">
+                        {otherHasTurn && (
+                          <span className="rz3d-other-turn-dot" aria-label="其他玩家回合中" />
+                        )}
+                        <span className="rz3d-seat-count-label">{otherSeats.length}家</span>
+                        <span className="rz3d-seat-chevron" aria-hidden="true" />
+                      </span>
+                    </button>
+                  ) : (
+                    <div
+                      className={`rz3d-seat-pill rz3d-seat-bottom ${selfIsCurrent ? 'is-active' : ''}`}
+                    >
+                      {renderSeatBody(selfPlayer)}
+                    </div>
+                  )}
+                </div>
               )}
-              {isTrusteeship && (
-                <span className="rz3d-mini-seal rz3d-seal-trusteeship">托管</span>
-              )}
-              {isBot && (
-                <span className="rz3d-mini-seal rz3d-seal-bot">AI</span>
-              )}
-              {isOffline && (
-                <span className="rz3d-mini-seal rz3d-seal-offline">断线</span>
-              )}
-              <span style={{ color: '#9fb8ae', fontSize: 11.5 }}>{p.handCount}张</span>
-              <span
-                className={`rz3d-seat-coins ${liveCoinDeltas && liveCoinDeltas[p.id] !== 0 ? 'is-updating' : ''}`}
-                aria-label={`金币 ${displayedCoins[p.id]}`}
-              >
-                <span className="rz3d-coin-icon" aria-hidden="true" />
-                <b>{displayedCoins[p.id]}</b>
-              </span>
-            </div>
+            </>
           );
-        })}
+        })()}
 
         {/* 桌面中央过场提示、联机状态告警 & 结算回看牌桌切换按钮 */}
         <div className="rz3d-center-banner">
