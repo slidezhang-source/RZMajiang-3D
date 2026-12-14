@@ -796,3 +796,49 @@
   border-color: #c59f50;
   background: rgba(214, 186, 126, 0.22);
 }
+
+.rz3d-preload {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  background: #102e28f5;
+  border: 1px solid #d6ba7e52;
+  border-radius: 24px;
+  font-size: 13px;
+  color: #f4eddb;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.rz3d-preload progress {
+  width: min(30vw, 132px);
+  height: 5px;
+  accent-color: #d6ba7e;
+}
+
+.rz3d-preload button {
+  color: #f4cf88;
+  background: none;
+  border: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.rz3d-waiting {
+  position: fixed;
+  inset: 0;
+  z-index: 61;
+  background: #091c1980;
+}
+
+.rz3d-waiting .rz3d-preload {
+  bottom: 50%;
+  transform: translate(-50%, 50%);
+}

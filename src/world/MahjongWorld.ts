@@ -1,6 +1,6 @@
 import { createActionPieces } from '../preview/actionPieces';
 import type { Action } from '../preview/ink';
-import { createHu3DEffects, type Hu3DCueId } from '../preview/hu3d';
+import { createHu3DEffects, huCueIds, type Hu3DCueId } from '../preview/hu3d';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Card } from '@engine/types/card';
@@ -67,6 +67,8 @@ export class MahjongWorld {
   private readonly coinStacks = new PlayerCoinStacks();
   private readonly baseBgColor = new THREE.Color(0x091c19);
   private readonly dimBgColor = new THREE.Color(0x010404);
+  private readonly idleSpot = new THREE.SpotLight(0xffffff, 0, 0.01);
+  private readonly idlePoint = new THREE.PointLight(0xffffff, 0, 0.01);
   private ambientLight!: THREE.AmbientLight;
   private keyLight!: THREE.DirectionalLight;
   private coolRimLight!: THREE.DirectionalLight;
@@ -106,30 +108,24 @@ export class MahjongWorld {
   private lastFrameAt = 0;
   private wasAnimating = false;
   private wasTilesFlying = false;
-  private warmedSpotlight = false;
+  private container: HTMLElement | null = null;
   private readonly adaptiveResolution = window.matchMedia('(pointer: coarse)').matches;
   private qualitySampleMs = 0;
   private slowFrameMs = 0;
   private smoothWindows = 0;
 
-  constructor(
-    private readonly container: HTMLElement,
-    private readonly callbacks: MahjongWorldCallbacks,
-  ) {
+  constructor(private readonly callbacks: MahjongWorldCallbacks) {
     this.tilePool = new PhysicalTilePool(this.audio, this.requestFrame);
 
     this.scene.background = new THREE.Color(0x091c19);
     this.scene.fog = new THREE.FogExp2(0x091c19, 0.016);
 
-    const w = container.clientWidth || window.innerWidth;
-    const h = container.clientHeight || window.innerHeight;
-
-    this.camera = new THREE.PerspectiveCamera(41, w / h, 0.1, 80);
+    this.camera = new THREE.PerspectiveCamera(41, window.innerWidth / window.innerHeight, 0.1, 80);
     this.camera.position.copy(this.desiredCamPos);
     this.camera.lookAt(this.desiredTarget);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(64, 64);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
@@ -138,7 +134,6 @@ export class MahjongWorld {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
-    container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(this.desiredTarget);
@@ -152,7 +147,11 @@ export class MahjongWorld {
     this.setupLights();
     this.hu3d = createHu3DEffects(this.tilePool.factory, this.camera);
     this.hu3d.group.visible = false;
-    this.settlement3d = new Settlement3DStage(this.tilePool.factory, this.chickenFinish);
+    this.settlement3d = new Settlement3DStage(
+      this.tilePool.factory,
+      this.chickenFinish,
+      this.coinStacks.assets,
+    );
     this.scene.add(this.tableEnv.group);
     this.scene.add(
       this.tilePool.group,
@@ -165,10 +164,183 @@ export class MahjongWorld {
     );
 
     this.bindEvents();
-    this.requestFrame();
+  }
+
+  // 预热和对局必须使用同一份 WebGL 上下文、场景与材质。画布挂载前只画小尺寸样帧。
+  async preload(progress: (percent: number) => void) {
+    const textures = await this.tilePool.factory.preload();
+    if (this.disposed) return;
+    for (const texture of textures) this.renderer.initTexture(texture);
+    progress(15);
+
+    const card: Card = { suit: 'wan', rank: 7 };
+    const chicken: Card = { suit: 'tiao', rank: 1 };
+    const steps = [
+      async () => {
+        const highlights = [
+          'none',
+          'recommended',
+          'chicken_fan',
+          'chicken_reverse',
+          'chicken_chong',
+          'chicken_gold',
+        ] as const;
+        this.tilePool.syncDescriptors(
+          highlights.map((highlight, uid) => ({
+            uid,
+            highlight,
+            visible: true,
+            card: uid ? card : null,
+            faceDown: !uid,
+            zone: 'hand',
+            side: 0,
+            playerId: null,
+            slotIndex: uid,
+            subIndex: 0,
+            groupTotal: highlights.length,
+            hasTingMarker: uid === 1,
+            isBestTing: uid === 1,
+          })),
+          { tileSize: this.tileSize, hoveredHandIndex: null, touchSelectedHandIndex: null, elapsed: 0 },
+        );
+        this.coinStacks.update({ 0: 60 });
+        await this.renderer.compileAsync(this.scene, this.camera);
+        if (!this.disposed) this.drawScene();
+      },
+      async () => {
+        this.tilePool.shuffleMaterials(card);
+        this.tilePool.shuffleMaterials(null);
+        await this.renderer.compileAsync(this.tilePool.group, this.camera, this.scene);
+        if (!this.disposed) this.drawScene();
+        this.tilePool.cancelShuffle();
+      },
+      () => {
+        this.baoTingLight.setCue({ id: -1, side: 0, duration: 2 }, 0);
+        this.baoTingLight.tick(0.4);
+        this.drawScene();
+        this.baoTingLight.setCue(null, 0);
+      },
+      () => {
+        const action = this.startAction(0, card);
+        action.render(0.54, 'B', '碰', false);
+        this.drawScene();
+        action.render(0.62, 'C', '杠', false);
+        this.drawScene();
+        action.close();
+      },
+      // 直接驱动演出对象，不触发声音、出牌或结算回调。
+      ...(['zimo', 'dianpao'] as const).map((mode) => () => {
+        this.basicHu3d.prepare(mode, 0, 1);
+        this.basicHu3d.update(
+          mode,
+          mode === 'zimo' ? 0.45 : 0.16,
+          0,
+          new THREE.Vector3(0, 0.4, 4),
+          1,
+          1,
+        );
+        this.drawScene();
+        this.basicHu3d.close();
+      }),
+      () => {
+        this.multiPaoStorm.prepare(1);
+        // 落叶使用带透明裁剪的实例阴影，三道闪电在不同时间可见。
+        this.renderer.shadowMap.needsUpdate = true;
+        for (const t of [0.12, 0.36, 0.6]) {
+          this.multiPaoStorm.update(t, this.camera.quaternion);
+          this.drawScene();
+        }
+        this.multiPaoStorm.close();
+      },
+      ...huCueIds.map((id) => () => {
+        this.hu3d.update(id, id === 'breakBell' ? 0.46 : 0.56, 0, 1, card);
+        this.drawScene();
+        this.hu3d.group.visible = false;
+      }),
+      () => {
+        const flip = this.startFanJi(card, [chicken], [chicken]);
+        flip.render(1400);
+        this.drawScene();
+        flip.close();
+        const catchJi = this.startCatchJi([card, chicken], [chicken]);
+        catchJi.render(700);
+        this.drawScene();
+        catchJi.close();
+      },
+    ];
+
+    // 每帧只准备一个场景，让首页有机会响应输入和刷新进度。
+    for (const [index, run] of steps.entries()) {
+      await new Promise(requestAnimationFrame);
+      if (this.disposed) return;
+      await run();
+      if (this.disposed) return;
+      progress(15 + Math.floor((84 * (index + 1)) / steps.length));
+    }
+    this.clearTable();
+    this.renderer.clear();
+  }
+
+  attach(container: HTMLElement) {
+    this.container = container;
+    container.appendChild(this.renderer.domElement);
+    this.onResize();
+    this.camera.position.copy(this.desiredCamPos);
+    this.controls.target.copy(this.desiredTarget);
+    this.camera.lookAt(this.desiredTarget);
+  }
+
+  detach() {
+    this.container = null;
+    this.renderer.domElement.remove();
+    this.renderer.domElement.style.cursor = 'default';
+    this.stopFrames();
+    this.controls.enabled = false;
+    this.stopMachineSound?.();
+    this.stopMachineSound = undefined;
+    this.machineActive = this.wasTilesFlying = false;
+    this.tableEnv.endMachineShuffle();
+    this.tilePool.cancelShuffle();
+    this.dragState = null;
+    this.hoveredCardKey = this.hoveredHandIndex = this.touchSelectedHandIndex = null;
+    this.clearTable();
+  }
+
+  private clearTable() {
+    this.tilePool.syncDescriptors([], {
+      hoveredHandIndex: null,
+      touchSelectedHandIndex: null,
+      tileSize: this.tileSize,
+      elapsed: 0,
+    });
+    this.coinStacks.update({});
+    this.pieces?.group.removeFromParent();
+    this.basicHu3d.close();
+    this.multiPaoStorm.close();
+    this.hu3d.group.visible = false;
+    this.baoTingLight.setCue(null, 0);
+    this.settlement3d.reset();
+    this.applySceneDim(0);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private drawScene() {
+    // 保持一盏点光和一盏聚光的槽位，避免每换一种演出都重编整桌材质。
+    this.idlePoint.visible = !(
+      this.basicHu3d.group.visible ||
+      this.multiPaoStorm.group.visible ||
+      this.hu3d.stageLit
+    );
+    this.idleSpot.visible = !(
+      this.baoTingLight.group.visible ||
+      this.settlement3d.group.visible ||
+      this.hu3d.stageLit
+    );
+    this.renderer.render(this.scene, this.camera);
   }
 
   private setupLights(): void {
+    this.scene.add(this.idleSpot, this.idlePoint);
     const ambient = new THREE.AmbientLight(0xf6efe2, 0.68);
     this.ambientLight = ambient;
     this.scene.add(ambient);
@@ -228,7 +400,7 @@ export class MahjongWorld {
   }
 
   private onResize = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || !this.container) return;
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.camera.aspect = w / h;
@@ -598,7 +770,7 @@ export class MahjongWorld {
 
     this.camera.zoom = 1;
     this.camera.clearViewOffset();
-    if (this.cameraMode === 'free') return;
+    if (!this.container || this.cameraMode === 'free') return;
 
     // 小屏优先取景四家的手牌和副露区，把空桌角让给牌面。
     const style = getComputedStyle(this.container);
@@ -751,46 +923,25 @@ export class MahjongWorld {
     this.notifyTileFlight();
     this.renderer.shadowMap.needsUpdate = true;
     this.requestFrame();
-    // Lighting variants depend on the number of visible lights. Start compiling
-    // once real face materials exist, then immediately restore the current cue.
-    if (!this.warmedSpotlight && params.descriptors.some(tile => tile.card)) {
-      this.warmedSpotlight = true;
-      const group = this.baoTingLight.group;
-      const visible = group.visible;
-      const basicHuVisible = this.basicHu3d.group.visible;
-      const stormVisible = this.multiPaoStorm.group.visible;
-      const huVisible = this.hu3d.group.visible;
-      const settleVisible = this.settlement3d.group.visible;
-      group.visible = true;
-      this.basicHu3d.group.visible = true;
-      this.multiPaoStorm.group.visible = true;
-      this.hu3d.group.visible = true;
-      this.settlement3d.group.visible = true;
-      try {
-        void this.renderer.compileAsync(this.scene, this.camera);
-      } finally {
-        group.visible = visible;
-        this.basicHu3d.group.visible = basicHuVisible;
-        this.multiPaoStorm.group.visible = stormVisible;
-        this.hu3d.group.visible = huVisible;
-        this.settlement3d.group.visible = settleVisible;
-      }
-    }
   }
 
   private requestFrame = (): void => {
-    if (this.disposed || document.hidden) return;
+    if (this.disposed || !this.container || document.hidden) return;
     clearTimeout(this.idleTimer);
     this.idleTimer = 0;
     if (!this.rafId) this.rafId = requestAnimationFrame(this.loop);
   };
 
-  private onVisibilityChange = (): void => {
+  private stopFrames() {
     cancelAnimationFrame(this.rafId);
     clearTimeout(this.idleTimer);
     this.rafId = this.idleTimer = 0;
     this.lastFrameAt = this.nextFrameAt = 0;
     this.wasAnimating = false;
+  }
+
+  private onVisibilityChange = (): void => {
+    this.stopFrames();
     this.requestFrame();
   };
 
@@ -818,7 +969,7 @@ export class MahjongWorld {
 
   private loop = (now: number): void => {
     this.rafId = 0;
-    if (this.disposed || document.hidden) return;
+    if (this.disposed || !this.container || document.hidden) return;
     if (now + 1 < this.nextFrameAt) {
       this.requestFrame();
       return;
@@ -874,7 +1025,7 @@ export class MahjongWorld {
     ) {
       this.renderer.shadowMap.needsUpdate = true;
     }
-    this.renderer.render(this.scene, this.camera);
+    this.drawScene();
     const animating =
       this.tilePool.tilesMoving ||
       holdCamera ||
@@ -897,10 +1048,9 @@ export class MahjongWorld {
 
   dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
+    this.stopFrames();
     window.removeEventListener('pointerdown', this.audio.unlock);
     window.removeEventListener('keydown', this.audio.unlock);
-    clearTimeout(this.idleTimer);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.controls.removeEventListener('change', this.requestFrame);
     window.removeEventListener('resize', this.onResize);

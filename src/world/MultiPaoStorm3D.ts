@@ -873,7 +873,8 @@ export class MultiPaoStorm3D {
   prepare(paoSide: TableSide): void {
     this.group.visible = true;
     this.seatRoot.rotation.y = SIDE_ROTATIONS[paoSide];
-    this.clearBolts();
+    // 三道闪电随座位根节点旋转，保留首页已上传的几何体和材质。
+    if (this.bolts.length) return;
 
     const seedBase = Math.floor(performance.now() % 8191) + 101;
     const configs: Array<[THREE.Vector3, THREE.Vector3, number]> = [
@@ -1062,11 +1063,11 @@ export class MultiPaoStorm3D {
   close(): void {
     this.group.visible = false;
     this.thunderLight.intensity = 0;
-    this.clearBolts();
   }
 
   dispose(): void {
     this.close();
+    this.clearBolts();
     for (const d of this.disposables) d.dispose();
     this.group.removeFromParent();
   }

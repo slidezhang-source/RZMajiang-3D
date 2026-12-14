@@ -19,7 +19,7 @@ import type { TableSide } from '../core/types';
 import { SIDE_ROTATIONS } from './TableEnvironment';
 import { RoundedTileFactory } from './RoundedTileFactory';
 import { ChickenFinish } from './ChickenFinish';
-import { createScoreCoins } from './ScoreCoins';
+import { createScoreCoins, type PlayerCoinStacks } from './ScoreCoins';
 
 const smooth = T.MathUtils.smoothstep;
 
@@ -228,6 +228,7 @@ export class Settlement3DStage {
   constructor(
     private readonly tileFactory: RoundedTileFactory,
     private readonly chickenFinish: ChickenFinish,
+    private readonly coinAssets: PlayerCoinStacks['assets'],
   ) {
     this.goldSpot.position.set(0, 7.6, 1.4);
     this.goldSpot.target.position.set(0, 0.35, -0.1);
@@ -516,7 +517,9 @@ export class Settlement3DStage {
 
     const transferStage = effect.kind === 'score_pattern_pair' || effect.kind === 'score_pair';
     const transfers = transferStage ? scoreTransfers(effect) : [];
-    const coins = transferStage ? createScoreCoins(effect, (id) => seatOfPlayer(id as PlayerId)) : null;
+    const coins = transferStage
+      ? createScoreCoins(effect, (id) => seatOfPlayer(id as PlayerId), this.coinAssets)
+      : null;
     if (coins) {
       sessionGroup.add(coins.coins);
     }

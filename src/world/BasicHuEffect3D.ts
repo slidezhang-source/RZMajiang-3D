@@ -638,23 +638,17 @@ export class BasicHuEffect3D {
     this.dianpaoGroup.visible = mode === 'dianpao';
 
     if (mode === 'dianpao') {
-      this.clearBolts();
-      const paoSide = sourceSide ?? actorSide;
-      const paoYaw = SIDE_ROTATIONS[paoSide];
-      // 天顶起点位于放炮者正上方略偏牌桌中心，单道惊雷直劈放炮者位置
-      const skyOffset = new THREE.Vector3(
-        -Math.sin(paoYaw) * 0.35,
-        4.65,
-        -Math.cos(paoYaw) * 0.35,
-      );
-      const seedNow = Math.floor(performance.now() % 9973) + 53;
-      this.singleBolt = createLightningBoltVariant(
-        skyOffset,
-        this.boltCoreMat,
-        this.boltPlasmaMat,
-        seedNow,
-      );
-      this.dianpaoGroup.add(this.singleBolt.group);
+      // 以落点为原点复用雷电模型，天顶始终略偏向牌桌中心。
+      if (!this.singleBolt) {
+        this.singleBolt = createLightningBoltVariant(
+          new THREE.Vector3(0, 4.65, -0.35),
+          this.boltCoreMat,
+          this.boltPlasmaMat,
+          Math.floor(performance.now() % 9973) + 53,
+        );
+        this.dianpaoGroup.add(this.singleBolt.group);
+      }
+      this.singleBolt.group.rotation.y = SIDE_ROTATIONS[sourceSide ?? actorSide];
     }
   }
 
@@ -812,11 +806,11 @@ export class BasicHuEffect3D {
     this.group.visible = false;
     this.zimoLight.intensity = 0;
     this.lightningLight.intensity = 0;
-    this.clearBolts();
   }
 
   dispose(): void {
     this.close();
+    this.clearBolts();
     for (const d of this.sharedDisposables) d.dispose();
     this.group.removeFromParent();
   }
