@@ -167,9 +167,144 @@
   transform: translateY(-50%);
 }
 
-.rz3d-seat-bottom {
+.rz3d-seat-bottom-anchor {
+  position: fixed;
   bottom: 18px;
   left: 20px;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.rz3d-seat-bottom-anchor.is-open {
+  z-index: 35;
+}
+
+.rz3d-seat-bottom {
+  position: static;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.rz3d-seat-bottom.is-collapsible {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.rz3d-seat-bottom.is-collapsible:hover,
+.rz3d-seat-bottom.is-collapsible[aria-expanded="true"] {
+  border-color: rgba(214, 186, 126, 0.56);
+  background: rgba(14, 42, 38, 0.9);
+}
+
+.rz3d-seat-cards-count {
+  color: #9fb8ae;
+  font-size: 11.5px;
+}
+
+.rz3d-seat-expand-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  padding-left: 7px;
+  border-left: 1px solid rgba(214, 186, 126, 0.28);
+  color: #e2c88d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rz3d-other-turn-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f3c86a;
+  box-shadow: 0 0 8px rgba(243, 200, 106, 0.85);
+}
+
+.rz3d-seat-chevron {
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: translateY(2px) rotate(45deg);
+  transition: transform 0.18s ease;
+}
+
+.rz3d-seat-bottom.is-collapsible[aria-expanded="true"] .rz3d-seat-chevron {
+  transform: translateY(-1px) rotate(225deg);
+}
+
+.rz3d-seats-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.rz3d-seats-drawer {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: max(100%, 248px);
+  max-width: calc(100vw - 16px);
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 14px;
+  background: rgba(12, 36, 33, 0.94);
+  border: 1px solid rgba(214, 186, 126, 0.42);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+  cursor: pointer;
+  transform-origin: bottom left;
+  animation: rz3d-seats-rise 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes rz3d-seats-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.rz3d-seat-drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #e6dfd0;
+  background: rgba(18, 49, 44, 0.85);
+  border: 1px solid rgba(214, 186, 126, 0.18);
+  white-space: nowrap;
+}
+
+.rz3d-seat-drawer-row.is-active {
+  border-color: #e5c378;
+  box-shadow: 0 0 14px rgba(214, 186, 126, 0.32);
+}
+
+.rz3d-seat-drawer-row .rz3d-seat-cards-count {
+  margin-left: auto;
+}
+
+.rz3d-seat-side-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #d6ba7e;
+  background: rgba(214, 186, 126, 0.14);
+  border: 1px solid rgba(214, 186, 126, 0.26);
 }
 
 .rz3d-mini-seal {
@@ -509,10 +644,6 @@
   .rz3d-seat-top { top: max(7px, env(safe-area-inset-top)); }
   .rz3d-seat-left { left: max(6px, env(safe-area-inset-left)); }
   .rz3d-seat-right { right: max(6px, env(safe-area-inset-right)); }
-  .rz3d-seat-bottom {
-    left: max(8px, env(safe-area-inset-left));
-    bottom: max(7px, env(safe-area-inset-bottom));
-  }
   .rz3d-bottom-right-dock {
     right: max(8px, env(safe-area-inset-right));
     bottom: max(7px, env(safe-area-inset-bottom));
@@ -523,6 +654,19 @@
   .rz3d-seat-left, .rz3d-seat-top, .rz3d-seat-right { top: calc(51px + env(safe-area-inset-top)); }
   .rz3d-seat-left, .rz3d-seat-right { transform: none; }
   .rz3d-seat-pill { padding: 4px 6px; gap: 3px; font-size: 11px; }
+}
+@media (max-width: 1200px), (max-height: 560px) {
+  .rz3d-seat-top, .rz3d-seat-left, .rz3d-seat-right { display: none; }
+  .rz3d-seat-bottom-anchor {
+    left: max(8px, env(safe-area-inset-left));
+    bottom: max(7px, env(safe-area-inset-bottom));
+    z-index: 28;
+  }
+  .rz3d-seat-bottom-anchor.is-open { z-index: 35; }
+  .rz3d-seat-bottom { padding: 5px 10px; gap: 5px; font-size: 11.5px; }
+}
+@media (max-width: 520px) {
+  .rz3d-seat-count-label { display: none; }
 }
 .rz3d-center-banner:has(.rz3d-view-settlement-btn) {
   top: auto;
