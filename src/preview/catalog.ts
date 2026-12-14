@@ -1,3 +1,5 @@
+import { seatCues, tableCues } from './hu3d/bigHandEffects';
+
 export interface Cue {
   id: string;
   name: string;
@@ -63,6 +65,8 @@ add('翻鸡与结算', [
 ]);
 export const catalog = cues;
 export const sequences: Record<string, string[]> = {
+  全屏大牌: Object.keys(tableCues),
+  局部大牌: Object.keys(seatCues),
   自摸结算: ['self', 'seven', 'flip', 'catch', 'pattern', 'collect', 'both', 'transfer'],
   素瓜豆结算: ['self', 'catch', 'plain', 'pattern', 'collect', 'both', 'transfer'],
   抢杠结算: ['bu', 'rob', 'gold', 'catch', 'pattern', 'collect', 'both', 'transfer'],

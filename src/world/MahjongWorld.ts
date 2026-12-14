@@ -148,7 +148,7 @@ export class MahjongWorld {
     this.controls.enabled = false;
 
     this.setupLights();
-    this.hu3d = createHu3DEffects(this.tilePool.factory);
+    this.hu3d = createHu3DEffects(this.tilePool.factory, this.camera);
     this.hu3d.group.visible = false;
     this.settlement3d = new Settlement3DStage(this.tilePool.factory, this.chickenFinish);
     this.scene.add(this.tableEnv.group);
