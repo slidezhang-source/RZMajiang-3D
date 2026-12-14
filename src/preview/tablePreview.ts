@@ -2,8 +2,10 @@ import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TableEnvironment } from '../world/TableEnvironment';
 import { RoundedTileFactory, TILE_D, TILE_W, TILE_H } from '../world/RoundedTileFactory';
+import { createActionLabels } from './actionLabels';
 import { createActionPieces } from './actionPieces';
 
+import { DEFAULT_BLAST, MATCH_BLAST_POWER, MATCH_WIND_POWER, KongBlast, type BlastLevel, type BlastTile } from '../world/KongBlast';
 import { ChickenFinish } from '../world/ChickenFinish';
 import { BasicHuEffect3D } from '../world/BasicHuEffect3D';
 import { MultiPaoStorm3D } from '../world/MultiPaoStorm3D';
@@ -33,6 +35,7 @@ const handCards = ids.map((side) =>
     rank: ((i * 2 + side) % 9) + 1,
   })),
 );
+const robCard: Card = { suit: 'tong', rank: 4 };
 const seven: Card = { suit: 'wan', rank: 7 };
 // 已和牌的牌型样局以 13 张手牌加单独演出的和牌张展示。
 function winningHand(id: string): Card[] {
@@ -138,19 +141,33 @@ export function createTablePreview(host: HTMLElement) {
     parent.add(m);
     return m;
   }
+  const walls = ids.map(() => [] as T.Mesh[]);
+  const rivers = ids.map(() => [] as T.Mesh[]);
+  const kongs = ids.map(() => [] as T.Mesh[]);
+  let blast: KongBlast | undefined;
   const hands = ids.map((s) => {
     const seat = new T.Group();
     seat.rotation.y = (s * Math.PI) / 2;
     scene.add(seat);
     for (let i = 0; i < 8; i++) {
       const m = tile(null, seat);
+      walls[s].push(m);
       m.position.set(((i % 4) - 1.5) * 0.5, TILE_D * (0.5 + Math.floor(i / 4)), 3.95);
       m.rotation.x = Math.PI / 2;
     }
     for (let i = 0; i < 5; i++) {
       const m = tile(handCards[s][i], seat);
+      rivers[s].push(m);
       m.position.set(-0.94 + i * TILE_W, TILE_D / 2, 1.66);
       m.rotation.x = -Math.PI / 2;
+    }
+    // 杠上炮样局保留一组真实叠牌，和手牌、牌河共用座位局部坐标。
+    for (let i = 0; i < 4; i++) {
+      const m = tile({ suit: 'tong', rank: 5 }, seat);
+      m.visible = false;
+      m.position.set(2.34 + (i === 3 ? 1 : i) * 0.5, TILE_D * (i === 3 ? 1.5 : 0.5), 5.1);
+      m.rotation.x = -Math.PI / 2;
+      kongs[s].push(m);
     }
     return handCards[s].map((c, i) => {
       const m = tile(c, seat);
@@ -163,7 +180,8 @@ export function createTablePreview(host: HTMLElement) {
   let shownHands = handCards;
   const pieces = createActionPieces(factory);
   pieces.setCard(seven);
-  scene.add(pieces.group);
+  const labels = createActionLabels();
+  scene.add(pieces.group, labels.group);
   const moving = Array.from({ length: 4 }, () => tile(seven));
 
   const finish = new ChickenFinish();
@@ -179,7 +197,7 @@ export function createTablePreview(host: HTMLElement) {
   let prevHuT = 2;
   let stormKey = '';
   let prevStormT = 2;
-  scene.add(hu3d.group, basicHu3d.group, multiPaoStorm.group);
+  scene.add(hu3d.group, hu3d.fullJi.root, basicHu3d.group, multiPaoStorm.group);
   let coins: ReturnType<typeof createScoreCoins> | undefined,
     coinKey = '';
   const score = ids.map(() => scoreLabel());
@@ -220,6 +238,9 @@ export function createTablePreview(host: HTMLElement) {
     source: number,
     sequence: string,
     compare2d = false,
+    blastLevel: BlastLevel = DEFAULT_BLAST,
+    blastPower: number = MATCH_BLAST_POWER,
+    windPower: number = MATCH_WIND_POWER,
   ) {
     const settlement = c.group === '翻鸡与结算',
       scorePhase = ['分', '收', '鸡杠分', '杠分', '结', '查', '查收'].includes(c.art);
@@ -227,13 +248,26 @@ export function createTablePreview(host: HTMLElement) {
       b = point(source, 3.25, 0.65);
     const blend = smooth(t, 0.08, 0.52);
     originalLayer(c, t, actor, source, compare2d);
+    const rob = c.id === 'rob';
     const cueCard: Card =
-      c.id === 'charge'
+      rob || sequence === '抢杠结算' ? robCard :
+      c.id === 'charge' || c.id === 'fullJi'
         ? { suit: 'tiao', rank: 1 }
         : c.id === 'responsible'
           ? { suit: 'tong', rank: 8 }
           : seven;
-    const dim = hu3d.update(c.id, t, actor, source, cueCard);
+    const actorYaw = (actor * Math.PI) / 2;
+    const single = ['single', 'pureSingle'].includes(c.id);
+    const winLocalX = ((single ? 1 : 13) - 6) * TILE_W + 0.28;
+    const winWorldTarget = new T.Vector3(winLocalX, TILE_D / 2, 5.1).applyAxisAngle(
+      T.Object3D.DEFAULT_UP, actorYaw,
+    );
+    const dim = hu3d.update(c.id, t, actor, source, cueCard, rob ? {
+      origin: kongs[source][3].getWorldPosition(new T.Vector3()),
+      target: { position: winWorldTarget, scale: 1 },
+      power: windPower,
+    } : undefined);
+    hu3d.fullJi.update(t, c.id === 'fullJi' ? [{ side: actor as TableSide, cards: [cueCard] }] : []);
     let activeDim = dim;
     finish.time.value = t * c.seconds;
     if (coins) coins.coins.visible = false;
@@ -258,11 +292,18 @@ export function createTablePreview(host: HTMLElement) {
       settlement ||
       c.group === '大牌牌型' ||
       (isHu3DCue(c.id) && c.id !== 'charge' && c.id !== 'responsible');
-    const single = ['single', 'pureSingle'].includes(c.id);
-    const layoutKey = c.id + sequence + actor;
+    const after = c.id === 'after';
+    const duel = after || rob;
+    const layoutKey = c.id + sequence + actor + (duel ? source + view + (rob ? windPower : blastLevel + blastPower) : '');
     if (layoutKey !== handSignature) {
+      if (c.id === 'bu') pieces.setCard(cueCard);
+      else if (c.id === 'peng' || c.id === 'ming' || c.id === 'an') pieces.setCard(seven);
       shownHands = handCards.map((cards, side) => {
         if (side !== actor) return cards;
+        if (c.id === 'fullJi') {
+          const other = cards.filter((card) => card.suit !== cueCard.suit || card.rank !== cueCard.rank);
+          return [...other.slice(0, 10), cueCard, cueCard, cueCard];
+        }
         if (sequence === '素瓜豆结算') return winningHand('pure');
         if (c.group === '大牌牌型' || sequence === '自摸结算')
           return winningHand(sequence === '自摸结算' ? 'seven' : c.id);
@@ -285,11 +326,39 @@ export function createTablePreview(host: HTMLElement) {
           suit: c.id === 'pureSingle' || i < 6 ? 'wan' : 'tong',
         });
       });
+      kongs.forEach((row, side) => row.forEach((m, i) => {
+        m.visible = duel && side === source && (!rob || i < 3);
+        if (m.visible) m.material = factory.getMaterials(rob ? cueCard : { suit: 'tong', rank: 5 });
+      }));
+      // 样局的牌已在旋转过的座位组里，所以模拟直接使用局部坐标。
+      blast = duel
+        ? new KongBlast(
+            0,
+            () => [
+              ...hands[source].filter((m) => m.visible).map<BlastTile>((root) => ({
+                root,
+                top: false,
+                hand: source === 0 ? 'visible' : 'hidden',
+              })),
+              ...rivers[source].map((root) => ({ root, top: false })),
+              ...kongs[source].filter((m) => m.visible).map((root, i) => ({ root, top: i === 3 })),
+              ...walls[source].map<BlastTile>((root, i) => ({
+                root,
+                top: false,
+                wall: i < 4 ? 'lower' : 'upper',
+              })),
+            ],
+            rob
+              ? { kind: 'wind', winnerYaw: (actor - source) * Math.PI / 2, power: windPower }
+              : { kind: 'blast', level: blastLevel, power: blastPower },
+          )
+        : undefined;
       handSignature = layoutKey;
     }
     hands.forEach((h, s) =>
       h.forEach((p, i) => {
         p.visible = !(s === actor && (single ? i !== 0 : takes && i >= 13 - takes));
+        if (duel && s === source && i >= 10) p.visible = false;
         if (single && s === actor && i === 0) p.material = factory.getMaterials(seven);
         const isWinnerReveal = reveal && (s === actor || (isMultiWin && s === secondWinner));
         p.position.x = (i - 6) * (isWinnerReveal ? TILE_W : 0.51);
@@ -306,13 +375,7 @@ export function createTablePreview(host: HTMLElement) {
     );
 
     // 胡牌者最右侧单独陈列带间距的胡牌张（一炮多响时两家胡牌者同时在最右侧亮出胡牌张）
-    const actorYaw = (actor * Math.PI) / 2;
-    const winLocalX = ((single ? 1 : 13) - 6) * TILE_W + 0.28;
-    const winWorldTarget = new T.Vector3(winLocalX, TILE_D / 2, 5.1).applyAxisAngle(
-      new T.Vector3(0, 1, 0),
-      actorYaw,
-    );
-    if (reveal) {
+    if (reveal && !rob) {
       winTileExtra.visible = true;
       winTileExtra.material = factory.getMaterials(cueCard);
       winTileExtra.rotation.set(-Math.PI / 2, actorYaw, 0, 'YXZ');
@@ -368,6 +431,10 @@ export function createTablePreview(host: HTMLElement) {
       return p;
     }
     const basic = c.group === '基础动作';
+    if (basic) {
+      const action = basicHu || isMultiWin ? '胡' : c.id === 'peng' ? '碰' : '杠';
+      labels.show(camera, action, isMultiWin ? [actor, secondWinner] : [actor], t, style === 'B');
+    } else labels.hide();
     if (isMultiWin) {
       const nextStormKey = `multi-${source}`;
       if (stormKey !== nextStormKey || t < prevStormT - 0.5) {
@@ -375,7 +442,7 @@ export function createTablePreview(host: HTMLElement) {
         multiPaoStorm.prepare(source as TableSide);
       }
       prevStormT = t;
-      activeDim = multiPaoStorm.update(t, camera.quaternion);
+      activeDim = multiPaoStorm.update(t, camera);
     } else if (basicHu) {
       const mode = c.id === 'win' ? 'dianpao' : 'zimo';
       const srcSide = c.source ? (source as TableSide) : undefined;
@@ -385,11 +452,11 @@ export function createTablePreview(host: HTMLElement) {
         basicHu3d.prepare(mode, actor as TableSide, srcSide);
       }
       prevHuT = t;
-      activeDim = basicHu3d.update(mode, t, actor as TableSide, winWorldTarget, 1, srcSide);
+      activeDim = basicHu3d.update(mode, t, camera.quaternion, actor as TableSide, winWorldTarget);
     } else if (basic) {
       pieces.group.visible = true;
       pieces.group.position.copy(a);
-      pieces.update(t, style, c.id === 'peng' ? '碰' : '杠', false, camera.quaternion, true);
+      pieces.update(t, style, c.id === 'peng' ? '碰' : '杠', false, true);
       pieces.group.rotation.y = 0;
       const tiles = pieces.tiles;
       const yaw = (actor * Math.PI) / 2;
@@ -398,7 +465,9 @@ export function createTablePreview(host: HTMLElement) {
         const mesh = tiles[i],
           top = i === 3;
         mesh.rotation.set(c.id === 'an' && !top ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ');
-        const target = new T.Vector3(
+        const target = sequence === '抢杠结算' && c.id === 'bu'
+          ? kongs[actor][i].getWorldPosition(new T.Vector3())
+          : new T.Vector3(
           3.25 + (top ? 1 : i) * 0.5,
           TILE_D * (top ? 1.5 : 0.5),
           4.96,
@@ -524,7 +593,10 @@ export function createTablePreview(host: HTMLElement) {
         );
       });
     }
-    renderer.render(scene, camera);
+    if (blast) {
+      blast.update(t);
+      blast.draw(() => renderer.render(scene, camera));
+    } else renderer.render(scene, camera);
   }
   return { render, resize, setView };
 }

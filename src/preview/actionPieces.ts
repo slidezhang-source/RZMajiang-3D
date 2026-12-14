@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { RoundedTileFactory, TILE_W, TILE_D } from '../world/RoundedTileFactory';
-import { makeInk, type Action } from './ink';
+import type { Action } from './ink';
 import { makeWater } from './water';
 import type { Card } from '@engine/types/card';
 export function createActionPieces(factory: RoundedTileFactory) {
@@ -10,9 +10,8 @@ export function createActionPieces(factory: RoundedTileFactory) {
     mesh.castShadow = mesh.receiveShadow = true;
     return mesh;
   });
-  const ink = { 碰: makeInk('碰'), 杠: makeInk('杠'), 胡: makeInk('胡') };
   const water = makeWater();
-  group.add(...tiles, water.group, ...Object.values(ink).map((i) => i.group));
+  group.add(...tiles, water.group);
   return {
     group,
     tiles,
@@ -24,7 +23,6 @@ export function createActionPieces(factory: RoundedTileFactory) {
       style: string,
       action: Action,
       concealed: boolean,
-      facing: T.Quaternion,
       inGame = false,
     ) {
       const smooth = T.MathUtils.smoothstep;
@@ -53,13 +51,6 @@ export function createActionPieces(factory: RoundedTileFactory) {
           card.position.x += (i - 1) * (TILE_W + (1 - merge) * 0.56 + (kong ? 0 : 0.018 * bounce));
         }
       });
-      for (const [key, item] of Object.entries(ink)) {
-        item.group.visible = (inGame || brush) && key === action;
-        if (!item.group.visible) continue;
-        item.group.position.set(-0.88, 0.52, 0.04);
-        item.group.quaternion.copy(facing);
-        item.update(t, impact, brush);
-      }
       water.group.visible = style === 'C';
       water.group.position.x = inGame ? center : 0;
       return water.group.visible ? water.update(action, t, impact) : 0;

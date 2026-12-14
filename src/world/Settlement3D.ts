@@ -15,7 +15,9 @@ import {
   visibleScoreValues,
   type ScoreStage,
 } from '@rz-client/components/SettlementScoreEffect';
-import type { TableSide } from '../core/types';
+import { CATCH_JI_ANIMATION_MS } from '@rz-client/components/gameEffectConfig';
+import type { createFullJi } from '../preview/hu3d/fullJi';
+import type { FullJiSeat, TableSide } from '../core/types';
 import { SIDE_ROTATIONS } from './TableEnvironment';
 import { RoundedTileFactory } from './RoundedTileFactory';
 import { ChickenFinish } from './ChickenFinish';
@@ -229,6 +231,7 @@ export class Settlement3DStage {
     private readonly tileFactory: RoundedTileFactory,
     private readonly chickenFinish: ChickenFinish,
     private readonly coinAssets: PlayerCoinStacks['assets'],
+    private readonly fullJi: ReturnType<typeof createFullJi>,
   ) {
     this.goldSpot.position.set(0, 7.6, 1.4);
     this.goldSpot.target.position.set(0, 0.35, -0.1);
@@ -421,12 +424,14 @@ export class Settlement3DStage {
     jiCards: Card[],
     goldCards: Card[],
     getCaughtCount: () => number,
+    fullJiSeats: FullJiSeat[],
   ) {
     this.clearActive();
     const sessionGroup = new T.Group();
     this.group.add(sessionGroup);
     this.group.visible = true;
 
+    if (fullJiSeats.length) sessionGroup.add(this.fullJi.root);
     const ring = new T.Mesh(this.scanRingGeo, this.scanRingMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
@@ -464,6 +469,8 @@ export class Settlement3DStage {
         if (closed) return;
         this.chickenFinish.time.value = elapsedMs / 1000;
 
+        if (fullJiSeats.length) this.fullJi.update(elapsedMs / CATCH_JI_ANIMATION_MS, fullJiSeats);
+
         // 扫桌探测光环（两次脉冲扫向四家桌面鸡牌）
         const cycle = (elapsedMs % 1350) / 1350;
         const radius = 0.65 + cycle * 5.2;
@@ -489,6 +496,7 @@ export class Settlement3DStage {
         closed = true;
         title.dispose();
         countBadge.dispose();
+        this.fullJi.root.removeFromParent();
         sessionGroup.removeFromParent();
         if (this.activeSession === session) {
           this.activeSession = null;

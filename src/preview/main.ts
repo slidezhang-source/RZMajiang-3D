@@ -1,3 +1,10 @@
+import {
+  DEFAULT_BLAST,
+  MATCH_BLAST_POWER,
+  MATCH_WIND_POWER,
+  blastPresets,
+  type BlastLevel,
+} from '../world/KongBlast';
 import { original } from './originalEffects';
 import { isHu3DCue } from './hu3d';
 import { catalog, sequences } from './catalog';
@@ -47,6 +54,7 @@ let list = [catalog[0]],
   time = 0,
   playing = true,
   loop = true,
+  loopBlast = false,
   rate = 1,
   style = 'A',
   compare2d = false;
@@ -54,8 +62,91 @@ function restart() {
   time = 0;
   playing = true;
 }
+const blastMenu = byId('blast');
+const levels = Object.keys(blastPresets) as BlastLevel[];
+const params = new URLSearchParams(location.search);
+const requested = params.get('blast');
+let blastLevel: BlastLevel = levels.find((key) => key === requested) ?? DEFAULT_BLAST;
+const tuning = byId('blast-tuning');
+const powerInput = byId<HTMLInputElement>('blast-power');
+const BLAST_MIN = 0.5;
+const BLAST_MAX = 2;
+const BLAST_KEY = 'rzmj.kongBlast.power';
+let blastPower: number = MATCH_BLAST_POWER;
+try {
+  const saved = Number(localStorage.getItem(BLAST_KEY));
+  if (saved >= BLAST_MIN && saved <= BLAST_MAX) blastPower = saved;
+} catch {
+  // 禁用本地存储时从实战倍率开始预览。
+}
+powerInput.min = String(BLAST_MIN);
+powerInput.max = String(BLAST_MAX);
+powerInput.value = String(blastPower);
+byId('blast-hint').textContent = `仅预览 · 实战固定 ${MATCH_BLAST_POWER.toFixed(1)}×`;
+function setPower(value: number) {
+  if (!Number.isFinite(value)) {
+    powerInput.value = String(blastPower);
+    return;
+  }
+  blastPower = Math.max(BLAST_MIN, Math.min(BLAST_MAX, value));
+  powerInput.value = String(blastPower);
+  try {
+    localStorage.setItem(BLAST_KEY, String(blastPower));
+  } catch {
+    // 存储不可用时仍允许本次预览调节。
+  }
+  restart();
+}
+powerInput.onchange = () => setPower(powerInput.valueAsNumber);
+powerInput.onkeydown = (event) => {
+  if (event.key === 'Enter') powerInput.blur();
+};
+byId('blast-reset').onclick = () => setPower(MATCH_BLAST_POWER);
+const windInput = byId<HTMLInputElement>('wind-power');
+const windRange = byId<HTMLInputElement>('wind-range');
+windRange.min = windInput.min;
+windRange.max = windInput.max;
+windRange.step = windInput.step;
+byId('wind-hint').textContent = `仅预览 · 实战固定 ${MATCH_WIND_POWER.toFixed(1)}×`;
+let windPower: number = MATCH_WIND_POWER;
+function setWind(value: number, replay: boolean) {
+  if (Number.isFinite(value)) {
+    windRange.value = String(value);
+    windPower = windRange.valueAsNumber;
+  }
+  windInput.value = windRange.value = windPower.toFixed(1);
+  if (replay && (playing || time >= duration)) restart();
+}
+setWind(windPower, false);
+windRange.oninput = () => setWind(windRange.valueAsNumber, false);
+windRange.onchange = () => setWind(windRange.valueAsNumber, true);
+windInput.onchange = () => setWind(windInput.valueAsNumber, true);
+windInput.onkeydown = (event) => {
+  if (event.key === 'Enter') windInput.blur();
+};
+byId('wind-reset').onclick = () => setWind(MATCH_WIND_POWER, true);
+const blastButtons = levels.map((level) => {
+  const button = document.createElement('button');
+  button.dataset.blast = level;
+  const { name, count } = blastPresets[level];
+  button.textContent = count ? level + ' ' + name : name;
+  button.title = count ? '爆心附近最多倒下 ' + count + ' 张手牌' : '原始幅度';
+  button.setAttribute('aria-pressed', String(level === blastLevel));
+  button.onclick = () => {
+    blastLevel = level;
+    tuning.hidden = level !== DEFAULT_BLAST;
+    for (const b of blastButtons) b.setAttribute('aria-pressed', String(b === button));
+    if (playing || time >= duration) restart();
+  };
+  blastMenu.append(button);
+  return button;
+});
 function select(id: string) {
   picker.value = id;
+  blastMenu.hidden = id !== 'after';
+  tuning.hidden = blastMenu.hidden || blastLevel !== DEFAULT_BLAST;
+  byId('wind-tuning').hidden = id !== 'rob' && id !== '抢杠结算';
+  byId('loop').setAttribute('aria-pressed', String(isDuel() ? loopBlast : loop));
   list = (sequences[id] ?? [id]).map((k) => catalog.find((c) => c.id === k)!);
   duration = list.reduce((n, c) => n + c.seconds, 0);
   buttons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === id)));
@@ -63,7 +154,7 @@ function select(id: string) {
   restart();
 }
 picker.onchange = () => select(picker.value);
-const initialCue = new URLSearchParams(location.search).get('effect');
+const initialCue = params.get('effect');
 select(initialCue && buttons.has(initialCue) ? initialCue : 'peng');
 byId<HTMLSelectElement>('camera').onchange = (e) => scene.setView((e.target as HTMLSelectElement).value);
 byId<HTMLSelectElement>('speed').onchange = (e) =>
@@ -82,9 +173,13 @@ byId('play').onclick = () => {
   else playing = !playing;
 };
 byId('restart').onclick = restart;
+function isDuel() {
+  return picker.value === 'after' || picker.value === 'rob';
+}
 byId('loop').onclick = () => {
-  loop = !loop;
-  byId('loop').setAttribute('aria-pressed', String(loop));
+  if (isDuel()) loopBlast = !loopBlast;
+  else loop = !loop;
+  byId('loop').setAttribute('aria-pressed', String(isDuel() ? loopBlast : loop));
 };
 const compareBtn = byId<HTMLButtonElement>('compare2d');
 compareBtn.onclick = () => {
@@ -102,8 +197,8 @@ function tick(now: number) {
   if (playing) time += Math.min(0.1, (now - previous) / 1000) * rate;
   previous = now;
   if (time >= duration && playing) {
-    time = loop ? time % duration : duration;
-    playing = loop;
+    playing = isDuel() ? loopBlast : loop;
+    time = playing ? time % duration : duration;
   }
   let offset = time,
     idx = 0;
@@ -128,6 +223,9 @@ function tick(now: number) {
     Number(source.value),
     picker.value,
     compare2d,
+    blastLevel,
+    blastLevel === DEFAULT_BLAST ? blastPower : 1,
+    windPower,
   );
 }
 requestAnimationFrame(tick);

@@ -27,7 +27,7 @@ function seatAnchor(seat: number, r: number, y = 0) {
 }
 
 /** 构造 3D 奶金雄鸡 + 翡翠三羽 + 可动双翼双腿 + 随身鸡牌 */
-function createRoosterRig(mats: Hu3DMaterials, tileFactory: RoundedTileFactory) {
+export function createRoosterRig(mats: Hu3DMaterials, tileFactory: RoundedTileFactory) {
   const root = new T.Group();
   const bodyRoot = new T.Group();
   root.add(bodyRoot);
@@ -169,6 +169,15 @@ function createRoosterRig(mats: Hu3DMaterials, tileFactory: RoundedTileFactory) 
     wings,
     legs,
     carriedTile,
+    tilePivot,
+    dispose() {
+      root.traverse((obj) => {
+        if (obj instanceof T.Mesh && obj !== carriedTile) obj.geometry.dispose();
+      });
+      eyeMat.dispose();
+      glintMat.dispose();
+      browMat.dispose();
+    },
     setCard(card: Card) {
       carriedTile.material = tileFactory.getMaterials(card);
     },
@@ -400,6 +409,8 @@ export function createChickenEffects(mats: Hu3DMaterials, tileFactory: RoundedTi
       return { anchor, meta };
     },
     dispose() {
+      rooster.root.removeFromParent();
+      rooster.dispose();
       root.traverse((obj) => {
         if (obj instanceof T.Mesh || obj instanceof T.Line) {
           obj.geometry.dispose();

@@ -126,6 +126,32 @@ footer {
 nav {
   gap: 4px;
 }
+#blast-tuning:not([hidden]),
+#wind-tuning:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+#wind-range {
+  flex: 0 1 124px;
+}
+#blast-power,
+#wind-power {
+  width: 76px;
+  color: #ffdf94;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid #837451;
+  background: #0b1d19;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+#blast-hint,
+#wind-tuning small {
+  color: #afc7b9;
+}
 i {
   font: italic 16px Georgia;
   margin-right: 6px;

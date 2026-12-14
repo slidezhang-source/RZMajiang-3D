@@ -10,6 +10,12 @@ export type TileSizeMode = 'standard' | 'large';
  */
 export type TableSide = 0 | 1 | 2 | 3;
 
+/** 捉鸡时同一席位集齐的牌种。每个牌种对应四张生效鸡牌。 */
+export interface FullJiSeat {
+  side: TableSide;
+  cards: Card[];
+}
+
 export type TileZone =
   | 'wall'
   | 'hand'

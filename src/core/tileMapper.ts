@@ -209,6 +209,10 @@ export class TileIdentityTracker {
         }
       }
       const isHandRevealedFlat = hasSettlement || isWinningPlayer;
+      // 杠上炮和抢杠胡先保留源家手牌站姿，让刚体模拟接管翻倒。结算牌面和交互规则不变。
+      const waitingForBlast = state.gameEffects.some(
+        effect => (effect.kind === 'gang_shang_pao' || effect.kind === 'qiang_gang') && effect.sourcePlayer === player.id,
+      );
       const opponentLocked = !isSelf && !isHandRevealedFlat && Boolean(player.isBaoTing);
 
       // 开局换牌飞出过场中的扣牌
@@ -366,7 +370,7 @@ export class TileIdentityTracker {
             side,
             playerId: player.id,
             slotIndex: i,
-            subIndex: isHandRevealedFlat ? 1 : 0, // subIndex=1 标记胡牌/结算推倒平摊亮面态
+            subIndex: isHandRevealedFlat && !waitingForBlast ? 1 : 0, // subIndex=1 标记胡牌/结算推倒平摊亮面态
             groupTotal: effectiveHandCount,
             hasDrawnGap,
             isBaoTing: Boolean(player.isBaoTing),

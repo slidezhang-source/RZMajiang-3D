@@ -690,21 +690,19 @@ export default function Mahjong3DTable() {
   );
 
   // 一炮多响判定必须在所有早期 return 之前调用，保证 React Hooks 顺序稳定
-  const dianPaoWinnerCount = useMemo(() => {
-    const fromSettlement =
-      state.settlement?.paymentType === 'dianpao'
-        ? state.settlement.huPlayers?.length ?? 1
-        : 0;
-    let fromLogs = 0;
-    for (const entry of state.logEntries) {
-      if (entry.action === 'dian_pao_hu') fromLogs += 1;
+  const dianPaoWinners = useMemo(() => {
+    const winners = new Set<PlayerId>();
+    if (state.settlement?.paymentType === 'dianpao') {
+      for (const id of state.settlement.huPlayers ?? []) winners.add(id);
     }
-    const fromEffects = state.gameEffects.filter(
-      (e) => e.kind === 'hu' && e.sourcePlayer !== undefined,
-    ).length;
-    return Math.max(fromSettlement, fromLogs, fromEffects);
+    for (const entry of state.logEntries) {
+      if (entry.action === 'dian_pao_hu') winners.add(entry.player);
+    }
+    for (const effect of state.gameEffects) {
+      if (effect.kind === 'hu' && effect.sourcePlayer !== undefined) winners.add(effect.player);
+    }
+    return [...winners];
   }, [state.settlement, state.logEntries, state.gameEffects]);
-  const isMultiPao = dianPaoWinnerCount >= 2;
 
   // 联机大厅进入对局时按配置初始化每名玩家金币
   useEffect(() => {
@@ -971,7 +969,8 @@ export default function Mahjong3DTable() {
             (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
           settingsOpen={openPopup === 'settings'}
           shuffling={shuffling}
-          isMultiPao={isMultiPao}
+          dianPaoWinners={dianPaoWinners}
+          fullJiSeats={settlementVisuals.fullJiSeats}
           activeKong={state.activeKong}
           effect={state.gameEffects[0]}
           selfPlayerId={state.selfPlayerId}

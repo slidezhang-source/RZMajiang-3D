@@ -2,6 +2,8 @@ import * as T from 'three';
 import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { Hu3DMaterials } from './materials';
+import type { RobFlight } from './robWind';
+import { createFullJi } from './fullJi';
 import { createFeaturedHu } from './featuredHu';
 import { CinematicStage } from './cinematicStage';
 import { titles, isBigHand, type BigHandCueId } from './bigHandEffects';
@@ -21,17 +23,19 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
   const materials = new Hu3DMaterials();
   const featured = createFeaturedHu(camera, materials, tileFactory);
   const stage = new CinematicStage(materials);
-  const specialHus = createSpecialHuEffects(materials, tileFactory);
+  const specialHus = createSpecialHuEffects(materials, tileFactory, camera);
   const chickens = createChickenEffects(materials, tileFactory);
+  const fullJi = createFullJi(materials, tileFactory, camera);
 
   group.add(featured.root, specialHus.root, chickens.root, stage.group);
 
   return {
     group,
+    fullJi,
     get stageLit() {
       return group.visible && stage.group.visible;
     },
-    update(id: string, t: number, actor: number, source: number, winningCard: Card): number {
+    update(id: string, t: number, actor: number, source: number, winningCard: Card, flight?: RobFlight): number {
       const active = isHu3DCue(id);
       group.visible = active;
       if (!active) return 0;
@@ -48,12 +52,13 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       if (id in SPECIAL_HU_META) {
         specialHus.root.visible = true;
         chickens.root.visible = false;
-        const { anchor, meta } = specialHus.update(id as SpecialHuCueId, t, actor, source, winningCard);
+        const { anchor, meta, flash } = specialHus.update(id as SpecialHuCueId, t, actor, source, winningCard, flight);
         return stage.update({
           visible: true,
           cinematic: false,
           t,
           anchor,
+          flash,
           title: meta.title,
           tone: meta.tone,
           titleHeight: meta.titleHeight,
@@ -77,6 +82,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       featured.dispose();
       specialHus.dispose();
       chickens.dispose();
+      fullJi.dispose();
       stage.dispose();
       materials.dispose();
     },

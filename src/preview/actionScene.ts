@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { RoundedTileFactory, TILE_D } from '../world/RoundedTileFactory';
-import { type Action } from './ink';
+import { makeInk, type Action } from './ink';
 import { createActionPieces } from './actionPieces';
 import type { Card } from '@engine/types/card';
 
@@ -74,7 +74,8 @@ export function createActionScene(stage: HTMLElement) {
     return mesh;
   }
   const pieces = createActionPieces(factory);
-  scene.add(pieces.group);
+  const ink = { 碰: makeInk('碰'), 杠: makeInk('杠'), 胡: makeInk('胡') };
+  scene.add(pieces.group, ...Object.values(ink).map((item) => item.group));
   for (const side of [-1, 1])
     for (let i = 0; i < 5; i++) {
       const background = tile();
@@ -137,7 +138,15 @@ export function createActionScene(stage: HTMLElement) {
     const focus = kong ? 0.32 : hu ? 0.36 : 0.09;
     camera.position.set(0, focus + distance * 0.69, distance * 0.724);
     camera.lookAt(0, focus, 0);
-    wet.value = pieces.update(t, style, action, concealed, camera.quaternion);
+    wet.value = pieces.update(t, style, action, concealed);
+    for (const [key, item] of Object.entries(ink)) {
+      item.group.visible = brush && key === action;
+      if (!item.group.visible) continue;
+      item.group.scale.setScalar(0.82);
+      item.group.position.set(-0.88, 0.52, 0.04);
+      item.group.quaternion.copy(camera.quaternion);
+      item.update(t, impact);
+    }
     flow.value = t * 7;
     lens.uniforms.shaft.value = style === 'A' && hu ? lift * (1 - settle) : 0;
     lens.uniforms.speed.value = style === 'A' && !hu ? Math.sin(merge * Math.PI) : 0;
@@ -154,6 +163,7 @@ export function createActionScene(stage: HTMLElement) {
       pieces.setCard(card);
     },
     dispose() {
+      for (const item of Object.values(ink)) item.dispose();
       target.dispose();
       sun.shadow.dispose();
       renderer.dispose();

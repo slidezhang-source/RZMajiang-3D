@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // 笔画按书写顺序排列，每个控制点的第三个数是笔压。
 const glyphs = {
@@ -40,7 +41,7 @@ const glyphs = {
 };
 export type Action = keyof typeof glyphs;
 
-function stroke(data: string, color: string) {
+function stroke(data: string, expand = 0) {
   const values = data.split(' ').map(Number);
   const points = [];
   for (let i = 0; i < values.length; i += 3) points.push(new T.Vector3(...values.slice(i, i + 3)));
@@ -50,7 +51,7 @@ function stroke(data: string, color: string) {
   for (let j = 0; j <= 100; j++) {
     const p = path.getPoint(j / 100);
     const d = path.getTangent(j / 100);
-    const width = Math.max(0, p.z) * (0.59 + 0.035 * Math.sin(j * 17));
+    const width = Math.max(0, p.z) * (0.63 + 0.035 * Math.sin(j * 17)) + expand;
     for (let k = 0; k < 2; k++) {
       const w = width * (2 * k - 1);
       position.setXYZ(
@@ -61,46 +62,181 @@ function stroke(data: string, color: string) {
       );
     }
   }
-  const material = new T.ShaderMaterial({
-    side: T.DoubleSide,
-    transparent: true,
-    depthWrite: false,
-    uniforms: { ink: { value: new T.Color(color) } },
-    vertexShader: `varying vec2 v; void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec2 v; uniform vec3 ink;
-      void main(){
-        float grain=fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.98,78.23)))*43758.);
-        float hair=fract(sin(floor(v.x*62.+sin(v.y*6.)))*8231.);
-        float edge=abs(v.x*2.-1.);
-        if(edge+grain*.1>1. || hair < (.13*edge+.04)*(1.-v.y)) discard;
-        gl_FragColor=vec4(ink*(.82+.18*grain),1.);
-        #include <colorspace_fragment>
-      }`,
-  });
-  return new T.Mesh(geometry, material);
+  return geometry;
+}
+
+// 笔触只在初始化时绘制。暗底隔开浅色牌面，外沿保留飞白和溅墨。
+function brushSeal(action: Action) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.translate(256, 256);
+  const [dark, light] = {
+    碰: ['#03362d', '#28c899'],
+    杠: ['#092d4c', '#5ccfff'],
+    胡: ['#7c150b', '#ff6033'],
+  }[action];
+  const mist = ctx.createRadialGradient(0, 0, 65, 0, 0, 244);
+  mist.addColorStop(0, '#120d08ed');
+  mist.addColorStop(0.42, dark + 'eb');
+  mist.addColorStop(0.62, dark + '88');
+  mist.addColorStop(1, dark + '00');
+  ctx.fillStyle = mist;
+  ctx.fillRect(-256, -256, 512, 512);
+
+  let seed = 103;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  ctx.rotate(-0.42);
+  ctx.scale(1, 0.87);
+  for (let i = 0; i < 105; i++) {
+    const angle = rand() * 0.6 + (i % 2) * Math.PI;
+    const r = 153 + rand() * 39;
+    ctx.strokeStyle = i % 8 === 0 ? '#ffe396' : i % 3 ? dark : light;
+    ctx.globalAlpha = 0.2 + rand() * 0.54;
+    ctx.lineWidth = 0.6 + rand() * 3.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, angle, angle + 0.26 + rand() * 2.42);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 58; i++) {
+    const angle = rand() * 2 * Math.PI;
+    const r = 175 + rand() * 60;
+    ctx.fillStyle = i % 3 ? '#ffe18e' : light;
+    ctx.globalAlpha = 0.45 + rand() * 0.55;
+    ctx.beginPath();
+    ctx.ellipse(
+      r * Math.cos(angle),
+      r * Math.sin(angle),
+      1 + rand() * 6,
+      1 + rand() * 2,
+      angle,
+      0,
+      2 * Math.PI,
+    );
+    ctx.fill();
+  }
+  const map = new T.CanvasTexture(canvas);
+  map.center.set(0.5, 0.5);
+  map.colorSpace = T.SRGBColorSpace;
+  return map;
 }
 
 export function makeInk(action: Action) {
   const group = new T.Group();
-  const strokes = glyphs[action].map((data) => stroke(data, '#fff2d4'));
-  const accent = stroke('7 104 0 30 99 4 64 94 0', '#e24a31');
-  const sweep = stroke('4 129 0 89 108 3 197 103 4 249 75 6 254 41 9 227 22 5 172 18 0', '#c9c5a3');
-  // 笔锋从牌后绕到桌面前缘，避免末端沉入桌布。
-  const edge = sweep.geometry.attributes.position;
-  for (let i = 0; i < edge.count; i++) {
-    edge.setZ(i, Math.max(-0.28, -0.68 - edge.getY(i) * 1.06));
+  group.renderOrder = 30;
+  const seal = brushSeal(action);
+  const back = new T.Mesh(
+    new T.PlaneGeometry(2.32, 2.32),
+    new T.MeshBasicMaterial({
+      map: seal,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
+    }),
+  );
+  back.renderOrder = 30;
+  group.add(back);
+
+  // 水墨风格保留原先的朱砂提笔、绕字收锋，让弧线贴合现在的座前字幅。
+  function flourishLine(data: string, color: number) {
+    const mesh = new T.Mesh(
+      stroke(data),
+      new T.MeshBasicMaterial({
+        color,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        toneMapped: false,
+        side: T.DoubleSide,
+      }),
+    );
+    mesh.renderOrder = 30;
+    mesh.material.forceSinglePass = true;
+    group.add(mesh);
+    return mesh;
   }
-  group.add(...strokes, accent, sweep);
-  function reveal(line: typeof accent, amount: number) {
-    line.geometry.setDrawRange(0, Math.round(T.MathUtils.clamp(amount, 0, 1) * 100) * 6);
+  const accent = flourishLine('7 104 0 30 99 4 64 94 0', 0xff5935);
+  const sweep = flourishLine('4 129 0 89 108 3 197 103 4 249 75 6 254 41 9 227 22 5 172 18 0', 0xffda80);
+  sweep.scale.set(0.57, 1.22, 1);
+  sweep.position.set(-0.42, 0.01, 0);
+
+  // 相同笔压曲线分层合批，先画整字轮廓，避免相交笔画被逐笔描边切断。
+  function layer(expand: number, color: number, order: number, offset: number, gold = false) {
+    const paths = glyphs[action].map((data) => stroke(data, expand));
+    const geometry = mergeGeometries(paths);
+    paths.forEach((path) => path.dispose());
+    const material = new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      side: T.DoubleSide,
+      uniforms: {
+        base: { value: new T.Color(color) },
+        shine: { value: 0 },
+        face: { value: gold },
+      },
+      vertexShader: `varying vec2 v, p;
+        void main() {
+          v = uv; p = position.xy;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        }`,
+      fragmentShader: `varying vec2 v, p;
+        uniform vec3 base;
+        uniform float shine;
+        uniform bool face;
+        void main() {
+          vec3 color = base;
+          if (face) {
+            float edge = abs(v.x * 2. - 1.);
+            float light = smoothstep(-.45,.28,p.y);
+            float grain = fract(sin(dot(floor(p*420.), vec2(12.98,78.23)))*43758.);
+            color = mix(vec3(1.,.48,.045),vec3(1.,.96,.71),light);
+            color = mix(color, vec3(1.,.99,.84),smoothstep(.71,.99,v.x));
+            color *= .91+.09*grain;
+            color *= 1.-.36*smoothstep(.76,1.,edge)*(1.-v.x);
+            float ray = 1.-smoothstep(.015,.17,abs(p.x-.37*p.y-shine));
+            color += ray*vec3(.36,.62,.58);
+          }
+          gl_FragColor=vec4(color,1.);
+          #include <colorspace_fragment>
+        }`,
+    });
+    material.forceSinglePass = true;
+    const mesh = new T.Mesh(geometry, material);
+    mesh.renderOrder = order;
+    mesh.position.y = offset;
+    group.add(mesh);
+    return mesh;
   }
+  const shadow = layer(2.55, 0x1e0b06, 31, -0.025);
+  const relief = layer(1.15, 0xb04a0b, 32, -0.015);
+  const face = layer(0, 0xffefbc, 33, 0, true);
   return {
     group,
     update(t: number, impact: number, flourish = true) {
-      accent.visible = sweep.visible = flourish;
-      strokes.forEach((line, i) => reveal(line, ((t - 0.08) / (impact - 0.08)) * strokes.length - i));
-      reveal(accent, (t - impact) * 10);
-      reveal(sweep, (t - impact + 0.1) * 3);
+      const smooth = T.MathUtils.smoothstep;
+      const write = T.MathUtils.clamp((t - 0.025) / (impact - 0.025), 0, 1);
+      const length = Math.round(write * glyphs[action].length * 100) * 6;
+      for (const mesh of [shadow, relief, face]) mesh.geometry.setDrawRange(0, length);
+      face.material.uniforms.shine.value = -0.85 + 1.7 * smooth(t, impact, impact + 0.33);
+      back.material.opacity = smooth(t, 0, 0.14) * (flourish ? 1 : 0.86);
+      seal.rotation = 0.42 * (1 - smooth(t, 0, impact + 0.12)) - 0.15 * t;
+      accent.geometry.setDrawRange(
+        0,
+        flourish ? Math.round(smooth(t, impact, impact + 0.12) * 100) * 6 : 0,
+      );
+      sweep.geometry.setDrawRange(
+        0,
+        flourish ? Math.round(smooth(t, impact, impact + 0.3) * 100) * 6 : 0,
+      );
+    },
+    dispose() {
+      for (const mesh of [shadow, relief, face, back, accent, sweep]) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      seal.dispose();
     },
   };
 }

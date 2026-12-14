@@ -1,7 +1,9 @@
+import { KONG_DUEL_SECONDS } from '../world/KongBlast';
+import { STORM_SECONDS } from '../world/stormTimeline';
 import type { MahjongWorld } from '../world/MahjongWorld';
 import type { Hu3DCueId } from '../preview/hu3d';
 import { resolveTableSide } from '../core/selectors';
-import type { TableSide } from '../core/types';
+import type { FullJiSeat, TableSide } from '../core/types';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import GameEffectLayer from '@rz-client/components/GameEffectLayer';
@@ -98,9 +100,9 @@ function resolveHu3DSpec(effect?: GameEffect | null): { cueId: Hu3DCueId; durati
     case 'gang_shang_hua':
       return { cueId: 'blossom', duration: 1900 };
     case 'gang_shang_pao':
-      return { cueId: 'after', duration: 1900 };
+      return { cueId: 'after', duration: KONG_DUEL_SECONDS * 1000 };
     case 'qiang_gang':
-      return { cueId: 'rob', duration: 1900 };
+      return { cueId: 'rob', duration: KONG_DUEL_SECONDS * 1000 };
     case 'sea_draw':
       return { cueId: 'sea', duration: 2100 };
     case 'sea_discard':
@@ -117,6 +119,7 @@ function resolveHu3DSpec(effect?: GameEffect | null): { cueId: Hu3DCueId; durati
 export default function TableEffects({
   effect,
   activeKong,
+  fullJiSeats,
   activeIds,
   selfPlayerId,
   onComplete,
@@ -126,10 +129,11 @@ export default function TableEffects({
   side,
   settingsOpen,
   shuffling,
-  isMultiPao = false,
+  dianPaoWinners,
 }: {
   effect?: GameEffect;
   activeKong: GameEffect | null;
+  fullJiSeats: FullJiSeat[];
   activeIds: readonly PlayerId[];
   selfPlayerId: PlayerId;
   onComplete: (id: number) => void;
@@ -139,7 +143,7 @@ export default function TableEffects({
   side: TableSide;
   settingsOpen: boolean;
   shuffling: boolean;
-  isMultiPao?: boolean;
+  dianPaoWinners: readonly PlayerId[];
 }) {
   const [style, setStyle] = useState(readStyle);
   const current = useRef(style);
@@ -151,8 +155,9 @@ export default function TableEffects({
     worldRef,
     side,
     activeIds,
+    fullJiSeats,
     selfPlayerId,
-    isMultiPao,
+    dianPaoWinners,
     onComplete,
     onBusyChange,
     onCoinDeltas,
@@ -161,13 +166,15 @@ export default function TableEffects({
     worldRef,
     side,
     activeIds,
+    fullJiSeats,
     selfPlayerId,
-    isMultiPao,
+    dianPaoWinners,
     onComplete,
     onBusyChange,
     onCoinDeltas,
   };
 
+  const isMultiPao = dianPaoWinners.length > 1;
   useEffect(() => {
     if (shuffling || !isMultiPao) {
       playedMultiPaoRef.current = false;
@@ -238,6 +245,7 @@ export default function TableEffects({
             ? wRef.current?.startCatchJi(
                 currentEffect.relatedCards ?? [],
                 currentEffect.goldCards ?? [],
+                latestRef.current.fullJiSeats,
               )
             : wRef.current?.startScoreSettlement(
                 currentEffect,
@@ -324,15 +332,16 @@ export default function TableEffects({
 
     if (currentEffect.kind === 'hu') {
       // 一炮多响特殊化演出：所有胡牌家同时扑倒亮牌，放炮者席位播放一次完整的 3.2s 狂风雷雨落叶浸座风暴
-      if (latestRef.current.isMultiPao && sourceSide !== undefined) {
+      if (isMultiPao && sourceSide !== undefined) {
         if (playedMultiPaoRef.current) {
           syncBusy();
           latestRef.current.onComplete(currentEffect.id);
           return;
         }
         playedMultiPaoRef.current = true;
-        const stormDuration = 3200;
-        const stormView = wRef.current?.startMultiPaoStorm(sourceSide);
+        const stormDuration = STORM_SECONDS * 1000;
+        const winners = latestRef.current.dianPaoWinners.map((id) => resolveTableSide(ids, selfId, id));
+        const stormView = wRef.current?.startMultiPaoStorm(sourceSide, winners);
         const cancelStorm = () => {
           cancelAnimationFrame(frame);
           clearTimeout(timer);
@@ -392,8 +401,8 @@ export default function TableEffects({
       return cancel;
     }
 
-    const action = '碰';
-    const view = wRef.current?.startAction(actorSide, currentEffect.card, sourceSide);
+    const action = currentEffect.kind === 'gang' ? '杠' : '碰';
+    const view = wRef.current?.startAction(actorSide, currentEffect.card);
     const cancel = () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
@@ -452,11 +461,9 @@ export default function TableEffects({
     const { worldRef: wRef, activeIds: ids, selfPlayerId: selfId } = latestRef.current;
     const duration = GAME_EFFECT_CONFIG.gang.duration / GAME_EFFECT_PLAYBACK_RATE;
     const actorSide = resolveTableSide(ids, selfId, kong.player);
-    const sourceSide =
-      kong.sourcePlayer !== undefined ? resolveTableSide(ids, selfId, kong.sourcePlayer) : undefined;
     let frame = 0;
     let timer = 0;
-    const view = wRef.current?.startAction(actorSide, kong.card, sourceSide);
+    const view = wRef.current?.startAction(actorSide, kong.card);
     const cancel = () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
