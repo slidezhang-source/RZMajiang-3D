@@ -632,6 +632,23 @@ export default function Mahjong3DTable() {
     [coinsSession.balances, liveCoinDeltas],
   );
 
+  // 一炮多响判定必须在所有早期 return 之前调用，保证 React Hooks 顺序稳定
+  const dianPaoWinnerCount = useMemo(() => {
+    const fromSettlement =
+      state.settlement?.paymentType === 'dianpao'
+        ? state.settlement.huPlayers?.length ?? 1
+        : 0;
+    let fromLogs = 0;
+    for (const entry of state.logEntries) {
+      if (entry.action === 'dian_pao_hu') fromLogs += 1;
+    }
+    const fromEffects = state.gameEffects.filter(
+      (e) => e.kind === 'hu' && e.sourcePlayer !== undefined,
+    ).length;
+    return Math.max(fromSettlement, fromLogs, fromEffects);
+  }, [state.settlement, state.logEntries, state.gameEffects]);
+  const isMultiPao = dianPaoWinnerCount >= 2;
+
   // 联机大厅进入对局时按配置初始化每名玩家金币
   useEffect(() => {
     if (!isOnline) {
@@ -822,22 +839,6 @@ export default function Mahjong3DTable() {
       : state.exchangeAnimation?.direction === 2
       ? '⇄ 对家互换手牌'
       : null;
-
-  const dianPaoWinnerCount = useMemo(() => {
-    const fromSettlement =
-      state.settlement?.paymentType === 'dianpao'
-        ? state.settlement.huPlayers?.length ?? 1
-        : 0;
-    let fromLogs = 0;
-    for (const entry of state.logEntries) {
-      if (entry.action === 'dian_pao_hu') fromLogs += 1;
-    }
-    const fromEffects = state.gameEffects.filter(
-      (e) => e.kind === 'hu' && e.sourcePlayer !== undefined,
-    ).length;
-    return Math.max(fromSettlement, fromLogs, fromEffects);
-  }, [state.settlement, state.logEntries, state.gameEffects]);
-  const isMultiPao = dianPaoWinnerCount >= 2;
 
   return (
     <TableSeats.Provider value={activeIds}>
