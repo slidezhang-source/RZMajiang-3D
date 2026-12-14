@@ -57,6 +57,159 @@ export class SpatialAudioManager {
     osc.stop(t + 0.06);
   }
 
+  /** 自摸天光：温润澄澈泛音光鸣 */
+  playZimoBeam(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const freqs = [523.25, 783.99, 1046.5, 1567.98];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(f * 0.98, t + idx * 0.025);
+      osc.frequency.exponentialRampToValueAtTime(f, t + idx * 0.025 + 0.14);
+      const peak = 0.045 / (1 + idx * 0.45);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.06 + idx * 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.95);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t + idx * 0.02);
+      osc.stop(t + 1.0);
+    });
+  }
+
+  /** 放炮惊雷：单次清脆高压电弧劈裂声 */
+  playDianpaoLightning(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const t = ctx.currentTime + 0.14;
+    const dur = 0.52;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const env = Math.exp(-i / (ctx.sampleRate * 0.11));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2100, t);
+    bp.frequency.exponentialRampToValueAtTime(420, t + 0.36);
+    bp.Q.setValueAtTime(1.3, t);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.11, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(115, t);
+    thump.frequency.exponentialRampToValueAtTime(36, t + 0.28);
+    tGain.gain.setValueAtTime(0.12, t);
+    tGain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+
+    noise.connect(bp).connect(nGain).connect(ctx.destination);
+    thump.connect(tGain).connect(ctx.destination);
+    noise.start(t);
+    noise.stop(t + dur);
+    thump.start(t);
+    thump.stop(t + 0.34);
+  }
+
+  /** 一炮多响：3.2s 呼啸狂风 + 倾盆暴雨 + 三道连环炸雷空间声景 */
+  playMultiPaoStorm(): (() => void) | undefined {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const start = ctx.currentTime;
+    const totalDur = 3.2;
+    const len = Math.floor(ctx.sampleRate * totalDur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+
+    // 1. 呼啸阵风声层（动态扫频带通滤波）
+    const windSrc = ctx.createBufferSource();
+    windSrc.buffer = buf;
+    const windFilter = ctx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.Q.setValueAtTime(3.2, start);
+    windFilter.frequency.setValueAtTime(280, start);
+    windFilter.frequency.linearRampToValueAtTime(640, start + 0.75);
+    windFilter.frequency.linearRampToValueAtTime(410, start + 1.65);
+    windFilter.frequency.linearRampToValueAtTime(580, start + 2.25);
+    windFilter.frequency.linearRampToValueAtTime(240, start + totalDur);
+
+    const windGain = ctx.createGain();
+    windGain.gain.setValueAtTime(0.001, start);
+    windGain.gain.linearRampToValueAtTime(0.085, start + 0.32);
+    windGain.gain.setValueAtTime(0.08, start + 2.35);
+    windGain.gain.linearRampToValueAtTime(0.001, start + totalDur);
+    windSrc.connect(windFilter).connect(windGain).connect(ctx.destination);
+
+    // 2. 密集骤雨沙沙高频层
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = buf;
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'highpass';
+    rainFilter.frequency.setValueAtTime(1850, start);
+    const rainGain = ctx.createGain();
+    rainGain.gain.setValueAtTime(0.001, start);
+    rainGain.gain.linearRampToValueAtTime(0.048, start + 0.28);
+    rainGain.gain.setValueAtTime(0.045, start + 2.4);
+    rainGain.gain.linearRampToValueAtTime(0.001, start + totalDur);
+    rainSrc.connect(rainFilter).connect(rainGain).connect(ctx.destination);
+
+    windSrc.start(start);
+    rainSrc.start(start);
+    windSrc.stop(start + totalDur);
+    rainSrc.stop(start + totalDur);
+
+    // 3. 三道错落连环炸雷 (t = 0.10, 0.34, 0.58 * 3.2s)
+    const activeNodes: AudioNode[] = [windSrc, windFilter, windGain, rainSrc, rainFilter, rainGain];
+    for (const strikeFrac of [0.1, 0.34, 0.58]) {
+      const st = start + strikeFrac * totalDur;
+      const crackSrc = ctx.createBufferSource();
+      crackSrc.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1850, st);
+      bp.frequency.exponentialRampToValueAtTime(320, st + 0.45);
+      bp.Q.setValueAtTime(1.2, st);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.11, st);
+      cg.gain.exponentialRampToValueAtTime(0.001, st + 0.52);
+
+      const rumble = ctx.createOscillator();
+      rumble.type = 'triangle';
+      rumble.frequency.setValueAtTime(108, st);
+      rumble.frequency.exponentialRampToValueAtTime(32, st + 0.38);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.12, st);
+      rg.gain.exponentialRampToValueAtTime(0.001, st + 0.42);
+
+      crackSrc.connect(bp).connect(cg).connect(ctx.destination);
+      rumble.connect(rg).connect(ctx.destination);
+      crackSrc.start(st, 0, 0.55);
+      rumble.start(st);
+      rumble.stop(st + 0.44);
+      activeNodes.push(crackSrc, bp, cg, rumble, rg);
+    }
+
+    return () => {
+      for (const n of activeNodes) {
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+
   playShuffleMachine(timing: ShuffleTimeline, mix: boolean): (() => void) | undefined {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;

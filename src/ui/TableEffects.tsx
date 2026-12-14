@@ -126,6 +126,7 @@ export default function TableEffects({
   side,
   settingsOpen,
   shuffling,
+  isMultiPao = false,
 }: {
   effect?: GameEffect;
   activeKong: GameEffect | null;
@@ -138,17 +139,20 @@ export default function TableEffects({
   side: TableSide;
   settingsOpen: boolean;
   shuffling: boolean;
+  isMultiPao?: boolean;
 }) {
   const [style, setStyle] = useState(readStyle);
   const current = useRef(style);
   const queuedStopRef = useRef<(() => void) | undefined>();
   const kongStopRef = useRef<(() => void) | undefined>();
   const playedKongIdRef = useRef<number | undefined>();
+  const playedMultiPaoRef = useRef(false);
   const latestRef = useRef({
     worldRef,
     side,
     activeIds,
     selfPlayerId,
+    isMultiPao,
     onComplete,
     onBusyChange,
     onCoinDeltas,
@@ -158,10 +162,17 @@ export default function TableEffects({
     side,
     activeIds,
     selfPlayerId,
+    isMultiPao,
     onComplete,
     onBusyChange,
     onCoinDeltas,
   };
+
+  useEffect(() => {
+    if (shuffling || !isMultiPao) {
+      playedMultiPaoRef.current = false;
+    }
+  }, [shuffling, isMultiPao]);
 
   const syncBusy = () => {
     latestRef.current.onBusyChange?.(Boolean(queuedStopRef.current || kongStopRef.current));
@@ -304,13 +315,84 @@ export default function TableEffects({
     }
 
     // basic queued effects: peng / hu
-    const action = currentEffect.kind === 'hu' ? '胡' : '碰';
     const duration = GAME_EFFECT_CONFIG[currentEffect.kind].duration / GAME_EFFECT_PLAYBACK_RATE;
     const actorSide = resolveTableSide(ids, selfId, currentEffect.player);
     const sourceSide =
       currentEffect.sourcePlayer !== undefined
         ? resolveTableSide(ids, selfId, currentEffect.sourcePlayer)
         : undefined;
+
+    if (currentEffect.kind === 'hu') {
+      // 一炮多响特殊化演出：所有胡牌家同时扑倒亮牌，放炮者席位播放一次完整的 3.2s 狂风雷雨落叶浸座风暴
+      if (latestRef.current.isMultiPao && sourceSide !== undefined) {
+        if (playedMultiPaoRef.current) {
+          syncBusy();
+          latestRef.current.onComplete(currentEffect.id);
+          return;
+        }
+        playedMultiPaoRef.current = true;
+        const stormDuration = 3200;
+        const stormView = wRef.current?.startMultiPaoStorm(sourceSide);
+        const cancelStorm = () => {
+          cancelAnimationFrame(frame);
+          clearTimeout(timer);
+          stormView?.close();
+          if (queuedStopRef.current === cancelStorm) {
+            queuedStopRef.current = undefined;
+            syncBusy();
+          }
+        };
+        queuedStopRef.current = cancelStorm;
+        syncBusy();
+        try {
+          stormView?.render(0);
+          const start = performance.now();
+          const tick = () => {
+            stormView?.render(Math.min(1, (performance.now() - start) / stormDuration));
+            frame = requestAnimationFrame(tick);
+          };
+          frame = requestAnimationFrame(tick);
+        } catch (error) {
+          console.error('一炮多响 3D 风暴特效渲染失败', error);
+        }
+        timer = window.setTimeout(() => {
+          cancelStorm();
+          latestRef.current.onComplete(currentEffect.id);
+        }, stormDuration);
+        return cancelStorm;
+      }
+
+      const view = wRef.current?.startBasicHu(actorSide, sourceSide);
+      const cancel = () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(timer);
+        view?.close();
+        if (queuedStopRef.current === cancel) {
+          queuedStopRef.current = undefined;
+          syncBusy();
+        }
+      };
+      queuedStopRef.current = cancel;
+      syncBusy();
+      try {
+        view?.render(0);
+        const start = performance.now();
+        const tick = () => {
+          view?.render(Math.min(1, (performance.now() - start) / duration));
+          frame = requestAnimationFrame(tick);
+        };
+        frame = requestAnimationFrame(tick);
+      } catch (error) {
+        console.error('胡牌 3D 特效渲染失败', error);
+      }
+      timer = window.setTimeout(() => {
+        cancel();
+        latestRef.current.onComplete(currentEffect.id);
+      }, duration);
+      return cancel;
+    }
+
+    const action = '碰';
     const view = wRef.current?.startAction(actorSide, currentEffect.card, sourceSide);
     const cancel = () => {
       cancelAnimationFrame(frame);

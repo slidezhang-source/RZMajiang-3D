@@ -61,7 +61,7 @@ export function computeTileTarget(
       scale.setScalar(handScale);
 
       const step = (TILE_W + gap) * handScale;
-      const drawnExtra = desc.hasDrawnGap ? 0.24 * handScale : 0;
+      const drawnExtra = desc.hasDrawnGap ? 0.28 * handScale : 0;
       // 以 13 张手牌的中心槽为原点。摸牌占右侧新槽，碰杠腾出的空间留给副露。
       const centerSlot = 6;
       const x = (desc.slotIndex - centerSlot) * step + drawnExtra;

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
 import type {
   PhysicalTileDescriptor,
+  TableSide,
   TileSizeMode,
 } from '../core/types';
 import { RoundedTileFactory, TILE_W, TILE_H, TILE_D } from './RoundedTileFactory';
@@ -188,6 +189,63 @@ export class PhysicalTilePool {
 
   getDescriptorByUid(uid: number): PhysicalTileDescriptor | null {
     return this.entities[uid]?.descriptor ?? null;
+  }
+
+  /** 获取指定方位玩家胡牌后位于手牌最右侧（带间距）的那张胡牌张的世界目标坐标与缩放 */
+  getWinningTileTarget(
+    side: TableSide,
+    tileSize: TileSizeMode,
+  ): { position: THREE.Vector3; scale: number } {
+    let bestEnt: TileEntity | null = null;
+    let maxSlot = -1;
+    let meldTileCount = 0;
+
+    for (const ent of this.entities) {
+      if (!ent.root.visible || !ent.descriptor || ent.descriptor.side !== side) continue;
+      const d = ent.descriptor;
+      if (d.zone === 'hand') {
+        if (d.hasDrawnGap) {
+          return { position: ent.targetPos.clone(), scale: ent.targetScale.x };
+        }
+        if (d.slotIndex > maxSlot) {
+          maxSlot = d.slotIndex;
+          bestEnt = ent;
+        }
+      } else if (d.zone === 'meld_peng' || d.zone === 'meld_gang') {
+        meldTileCount += 1;
+      }
+    }
+
+    if (bestEnt) {
+      return { position: bestEnt.targetPos.clone(), scale: bestEnt.targetScale.x };
+    }
+
+    const meldGroups = Math.round(meldTileCount / 3);
+    const fallbackHandTotal = Math.max(2, 14 - meldGroups * 3);
+    const fallback = computeTileTarget(
+      {
+        uid: 0,
+        visible: true,
+        card: null,
+        faceDown: false,
+        zone: 'hand',
+        side,
+        playerId: null,
+        slotIndex: fallbackHandTotal - 1,
+        subIndex: 1,
+        groupTotal: fallbackHandTotal,
+        hasDrawnGap: true,
+        highlight: 'none',
+      },
+      {
+        topView: true,
+        isHovered: false,
+        isTouchSelected: false,
+        tileSize,
+        elapsed: 0,
+      },
+    );
+    return { position: fallback.position, scale: fallback.scale.x };
   }
 
   /** 统计当前牌桌上已标记的鸡牌实体张数 */

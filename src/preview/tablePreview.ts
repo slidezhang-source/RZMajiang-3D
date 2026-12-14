@@ -5,6 +5,8 @@ import { RoundedTileFactory, TILE_D, TILE_W, TILE_H } from '../world/RoundedTile
 import { createActionPieces } from './actionPieces';
 
 import { ChickenFinish } from '../world/ChickenFinish';
+import { BasicHuEffect3D } from '../world/BasicHuEffect3D';
+import { MultiPaoStorm3D } from '../world/MultiPaoStorm3D';
 import { createScoreCoins } from '../world/ScoreCoins';
 import { createOriginalLayer } from './originalEffects';
 import { createHu3DEffects, isHu3DCue } from './hu3d';
@@ -167,7 +169,17 @@ export function createTablePreview(host: HTMLElement) {
   const finish = new ChickenFinish();
   const originalLayer = createOriginalLayer(host);
   const hu3d = createHu3DEffects(factory, camera);
-  scene.add(hu3d.group);
+  const basicHu3d = new BasicHuEffect3D();
+  const multiPaoStorm = new MultiPaoStorm3D();
+  const winTileExtra = tile(seven);
+  const secondWinTileExtra = tile(seven);
+  winTileExtra.visible = false;
+  secondWinTileExtra.visible = false;
+  let basicHuKey = '';
+  let prevHuT = 2;
+  let stormKey = '';
+  let prevStormT = 2;
+  scene.add(hu3d.group, basicHu3d.group, multiPaoStorm.group);
   let coins: ReturnType<typeof createScoreCoins> | undefined,
     coinKey = '';
   const score = ids.map(() => scoreLabel());
@@ -222,18 +234,27 @@ export function createTablePreview(host: HTMLElement) {
           ? { suit: 'tong', rank: 8 }
           : seven;
     const dim = hu3d.update(c.id, t, actor, source, cueCard);
-    key.intensity = 1.65 * (1 - dim * 0.9);
-    hemi.intensity = 1.75 * (1 - dim * 0.92);
-    (scene.background as T.Color).copy(baseBg).lerp(dimBg, dim);
+    let activeDim = dim;
     finish.time.value = t * c.seconds;
     if (coins) coins.coins.visible = false;
     pieces.group.visible = false;
+    basicHu3d.group.visible = false;
+    multiPaoStorm.group.visible = false;
+    winTileExtra.visible = false;
+    secondWinTileExtra.visible = false;
 
     moving.forEach((p) => (p.visible = false));
 
     score.forEach((s) => (s.sprite.visible = false));
+    const basicHu = c.id === 'self' || c.id === 'win';
+    const isMultiWin = c.id === 'multiWin';
+    const secondWinner = isMultiWin
+      ? ([0, 1, 2, 3].find((s) => s !== actor && s !== source) ?? (actor + 2) % 4)
+      : -1;
     const takes = c.id === 'peng' ? 2 : c.id === 'ming' ? 3 : c.id === 'an' ? 4 : c.id === 'bu' ? 3 : 0;
     const reveal =
+      basicHu ||
+      isMultiWin ||
       settlement ||
       c.group === '大牌牌型' ||
       (isHu3DCue(c.id) && c.id !== 'charge' && c.id !== 'responsible');
@@ -270,17 +291,59 @@ export function createTablePreview(host: HTMLElement) {
       h.forEach((p, i) => {
         p.visible = !(s === actor && (single ? i !== 0 : takes && i >= 13 - takes));
         if (single && s === actor && i === 0) p.material = factory.getMaterials(seven);
+        const isWinnerReveal = reveal && (s === actor || (isMultiWin && s === secondWinner));
+        p.position.x = (i - 6) * (isWinnerReveal ? TILE_W : 0.51);
         p.rotation.x =
-          reveal || view === 'top'
-            ? reveal || s === 0
+          isWinnerReveal || settlement || view === 'top'
+            ? isWinnerReveal || settlement || s === 0
               ? -Math.PI / 2
               : Math.PI / 2
             : s === 0
               ? -0.27
               : 0;
-        p.position.y = reveal || view === 'top' ? TILE_D / 2 : TILE_H / 2 + 0.03;
+        p.position.y = isWinnerReveal || settlement || view === 'top' ? TILE_D / 2 : TILE_H / 2 + 0.03;
       }),
     );
+
+    // 胡牌者最右侧单独陈列带间距的胡牌张（一炮多响时两家胡牌者同时在最右侧亮出胡牌张）
+    const actorYaw = (actor * Math.PI) / 2;
+    const winLocalX = ((single ? 1 : 13) - 6) * TILE_W + 0.28;
+    const winWorldTarget = new T.Vector3(winLocalX, TILE_D / 2, 5.1).applyAxisAngle(
+      new T.Vector3(0, 1, 0),
+      actorYaw,
+    );
+    if (reveal) {
+      winTileExtra.visible = true;
+      winTileExtra.material = factory.getMaterials(cueCard);
+      winTileExtra.rotation.set(-Math.PI / 2, actorYaw, 0, 'YXZ');
+      if ((c.id === 'win' || isMultiWin) && t < 0.1) {
+        const u = smooth(t, 0, 0.1);
+        const fromRiver = point(source, 2.2, TILE_D / 2);
+        winTileExtra.position.lerpVectors(fromRiver, winWorldTarget, u);
+        winTileExtra.position.y += Math.sin(u * Math.PI) * 0.48;
+      } else {
+        winTileExtra.position.copy(winWorldTarget);
+      }
+
+      if (isMultiWin && secondWinner >= 0) {
+        const secYaw = (secondWinner * Math.PI) / 2;
+        const secTarget = new T.Vector3(winLocalX, TILE_D / 2, 5.1).applyAxisAngle(
+          new T.Vector3(0, 1, 0),
+          secYaw,
+        );
+        secondWinTileExtra.visible = true;
+        secondWinTileExtra.material = factory.getMaterials(cueCard);
+        secondWinTileExtra.rotation.set(-Math.PI / 2, secYaw, 0, 'YXZ');
+        if (t < 0.1) {
+          const u = smooth(t, 0, 0.1);
+          const fromRiver = point(source, 2.2, TILE_D / 2);
+          secondWinTileExtra.position.lerpVectors(fromRiver, secTarget, u);
+          secondWinTileExtra.position.y += Math.sin(u * Math.PI) * 0.48;
+        } else {
+          secondWinTileExtra.position.copy(secTarget);
+        }
+      }
+    }
     const seaElapsed = t * c.seconds;
     const seaLoopBlend =
       c.art === '月'
@@ -304,43 +367,58 @@ export function createTablePreview(host: HTMLElement) {
       p.rotation.set(-Math.PI / 2 + 0.38 * Math.sin(u * Math.PI), 0, 0);
       return p;
     }
-    const basic = c.group === '基础动作',
-      hu = c.id === 'self' || c.id === 'win';
-    if (basic) {
+    const basic = c.group === '基础动作';
+    if (isMultiWin) {
+      const nextStormKey = `multi-${source}`;
+      if (stormKey !== nextStormKey || t < prevStormT - 0.5) {
+        stormKey = nextStormKey;
+        multiPaoStorm.prepare(source as TableSide);
+      }
+      prevStormT = t;
+      activeDim = multiPaoStorm.update(t, camera.quaternion);
+    } else if (basicHu) {
+      const mode = c.id === 'win' ? 'dianpao' : 'zimo';
+      const srcSide = c.source ? (source as TableSide) : undefined;
+      const nextKey = `${mode}-${actor}-${source}`;
+      if (basicHuKey !== nextKey || t < prevHuT - 0.5) {
+        basicHuKey = nextKey;
+        basicHu3d.prepare(mode, actor as TableSide, srcSide);
+      }
+      prevHuT = t;
+      activeDim = basicHu3d.update(mode, t, actor as TableSide, winWorldTarget, 1, srcSide);
+    } else if (basic) {
       pieces.group.visible = true;
       pieces.group.position.copy(a);
-      pieces.update(t, style, hu ? '胡' : c.id === 'peng' ? '碰' : '杠', false, camera.quaternion, true);
+      pieces.update(t, style, c.id === 'peng' ? '碰' : '杠', false, camera.quaternion, true);
       pieces.group.rotation.y = 0;
       const tiles = pieces.tiles;
-      if (!hu) {
-        const yaw = (actor * Math.PI) / 2;
-        // 模型从第一帧起就对齐该席位，整段动作只做平移。
-        for (let i = 0; i < (c.id === 'peng' ? 3 : 4); i++) {
-          const mesh = tiles[i],
-            top = i === 3;
-          mesh.rotation.set(c.id === 'an' && !top ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ');
-          const target = new T.Vector3(
-            3.25 + (top ? 1 : i) * 0.5,
-            TILE_D * (top ? 1.5 : 0.5),
-            4.96,
-          ).applyAxisAngle(new T.Vector3(0, 1, 0), yaw);
-          const external = (c.id === 'peng' && i === 2) || (c.id === 'ming' && top);
-          const handIndex = c.id === 'bu' ? 12 : 13 - takes + i;
-          const from =
-            c.id === 'bu' && !top
-              ? target
-              : external
-                ? b
-                : hands[actor][handIndex].getWorldPosition(new T.Vector3());
-          const u = external ? smooth(t, 0.46, 0.9) : smooth(t, 0.02, c.id === 'bu' ? 0.8 : 0.42);
-          mesh.position.lerpVectors(from, target, u).sub(a);
-          if (top && from !== target) mesh.position.y += 0.15 * Math.sin(u * Math.PI);
-        }
-      } else if (c.source) {
-        const p = tiles[0];
-        p.position.addScaledVector(b.clone().sub(a), 1 - blend);
+      const yaw = (actor * Math.PI) / 2;
+      // 模型从第一帧起就对齐该席位，整段动作只做平移。
+      for (let i = 0; i < (c.id === 'peng' ? 3 : 4); i++) {
+        const mesh = tiles[i],
+          top = i === 3;
+        mesh.rotation.set(c.id === 'an' && !top ? Math.PI / 2 : -Math.PI / 2, yaw, 0, 'YXZ');
+        const target = new T.Vector3(
+          3.25 + (top ? 1 : i) * 0.5,
+          TILE_D * (top ? 1.5 : 0.5),
+          4.96,
+        ).applyAxisAngle(new T.Vector3(0, 1, 0), yaw);
+        const external = (c.id === 'peng' && i === 2) || (c.id === 'ming' && top);
+        const handIndex = c.id === 'bu' ? 12 : 13 - takes + i;
+        const from =
+          c.id === 'bu' && !top
+            ? target
+            : external
+              ? b
+              : hands[actor][handIndex].getWorldPosition(new T.Vector3());
+        const u = external ? smooth(t, 0.46, 0.9) : smooth(t, 0.02, c.id === 'bu' ? 0.8 : 0.42);
+        mesh.position.lerpVectors(from, target, u).sub(a);
+        if (top && from !== target) mesh.position.y += 0.15 * Math.sin(u * Math.PI);
       }
     }
+    key.intensity = 1.65 * (1 - activeDim * 0.9);
+    hemi.intensity = 1.75 * (1 - activeDim * 0.92);
+    (scene.background as T.Color).copy(baseBg).lerp(dimBg, activeDim);
     if (['翻', '金翻', '单翻', '揭'].includes(c.art)) {
       const origin = new T.Vector3(0, 0.75, 0);
       const values =
