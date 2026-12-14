@@ -33,6 +33,18 @@
           <button data-style="A"><i>A</i>写实光影</button><button data-style="B"><i>B</i>水墨书法</button
           ><button data-style="C"><i>C</i>水波折光</button>
         </nav>
+        <nav id="blast" aria-label="炸飞幅度" hidden></nav>
+        <div id="blast-tuning" hidden>
+          <label>爆炸倍率 <input id="blast-power" type="number" inputmode="decimal" step="0.1" aria-describedby="blast-hint" /> ×</label>
+          <button id="blast-reset" type="button">恢复默认</button>
+          <small id="blast-hint" role="status"></small>
+        </div>
+        <div id="wind-tuning" hidden>
+          <label>风力倍率 <input id="wind-power" type="number" inputmode="decimal" min="0.2" max="2.5" step="0.1" aria-describedby="wind-hint" /> ×</label>
+          <input id="wind-range" type="range" aria-label="调节风力倍率" />
+          <button id="wind-reset" type="button">恢复默认</button>
+          <small id="wind-hint" role="status"></small>
+        </div>
         <div class="seats">
           <label>触发座位<select id="actor"></select></label
           ><label>来源座位<select id="source"></select></label>

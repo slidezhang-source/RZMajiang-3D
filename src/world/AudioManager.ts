@@ -1,3 +1,4 @@
+import { STORM_SECONDS, STRIKE_TIMES } from './stormTimeline';
 import type { ShuffleTimeline } from './ShuffleTimeline';
 
 /**
@@ -125,7 +126,7 @@ export class SpatialAudioManager {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const start = ctx.currentTime;
-    const totalDur = 3.2;
+    const totalDur = STORM_SECONDS;
     const len = Math.floor(ctx.sampleRate * totalDur);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const ch = buf.getChannelData(0);
@@ -168,10 +169,11 @@ export class SpatialAudioManager {
     windSrc.stop(start + totalDur);
     rainSrc.stop(start + totalDur);
 
-    // 3. 三道错落连环炸雷 (t = 0.10, 0.34, 0.58 * 3.2s)
+    // 3. 短促的雷击之后，留一段低频滚雷
     const activeNodes: AudioNode[] = [windSrc, windFilter, windGain, rainSrc, rainFilter, rainGain];
-    for (const strikeFrac of [0.1, 0.34, 0.58]) {
-      const st = start + strikeFrac * totalDur;
+    for (const [index, at] of STRIKE_TIMES.entries()) {
+      const st = start + at + 0.028;
+      const power = [0.76, 0.58, 1][index];
       const crackSrc = ctx.createBufferSource();
       crackSrc.buffer = buf;
       const bp = ctx.createBiquadFilter();
@@ -180,23 +182,28 @@ export class SpatialAudioManager {
       bp.frequency.exponentialRampToValueAtTime(320, st + 0.45);
       bp.Q.setValueAtTime(1.2, st);
       const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.11, st);
+      cg.gain.setValueAtTime(0.11 * power, st);
       cg.gain.exponentialRampToValueAtTime(0.001, st + 0.52);
 
-      const rumble = ctx.createOscillator();
-      rumble.type = 'triangle';
-      rumble.frequency.setValueAtTime(108, st);
-      rumble.frequency.exponentialRampToValueAtTime(32, st + 0.38);
+      const rumble = ctx.createBufferSource();
+      rumble.buffer = buf;
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowpass';
+      low.frequency.setValueAtTime(190, st);
+      low.frequency.exponentialRampToValueAtTime(62, st + 0.76);
+      low.Q.value = 3;
       const rg = ctx.createGain();
-      rg.gain.setValueAtTime(0.12, st);
-      rg.gain.exponentialRampToValueAtTime(0.001, st + 0.42);
+      rg.gain.setValueAtTime(0.001, st);
+      rg.gain.linearRampToValueAtTime(0.64 * power, st + 0.052);
+      rg.gain.exponentialRampToValueAtTime(0.18 * power, st + 0.22);
+      rg.gain.linearRampToValueAtTime(0.31 * power, st + 0.31);
+      rg.gain.exponentialRampToValueAtTime(0.001, st + 0.94);
 
       crackSrc.connect(bp).connect(cg).connect(ctx.destination);
-      rumble.connect(rg).connect(ctx.destination);
-      crackSrc.start(st, 0, 0.55);
-      rumble.start(st);
-      rumble.stop(st + 0.44);
-      activeNodes.push(crackSrc, bp, cg, rumble, rg);
+      rumble.connect(low).connect(rg).connect(ctx.destination);
+      crackSrc.start(st, at, 0.55);
+      rumble.start(st, at, 0.96);
+      activeNodes.push(crackSrc, bp, cg, rumble, low, rg);
     }
 
     return () => {

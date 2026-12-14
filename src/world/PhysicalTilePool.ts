@@ -1,4 +1,5 @@
 import type { Card } from '@engine/types/card';
+import type { BlastTile } from './KongBlast';
 import { ChickenFinish } from './ChickenFinish';
 import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
@@ -196,7 +197,7 @@ export class PhysicalTilePool {
   getWinningTileTarget(
     side: TableSide,
     tileSize: TileSizeMode,
-  ): { position: THREE.Vector3; scale: number } {
+  ): { position: THREE.Vector3; scale: number; root?: THREE.Group } {
     let bestEnt: TileEntity | null = null;
     let maxSlot = -1;
     let meldTileCount = 0;
@@ -206,7 +207,7 @@ export class PhysicalTilePool {
       const d = ent.descriptor;
       if (d.zone === 'hand') {
         if (d.hasDrawnGap) {
-          return { position: ent.targetPos.clone(), scale: ent.targetScale.x };
+          return { position: ent.targetPos.clone(), scale: ent.targetScale.x, root: ent.root };
         }
         if (d.slotIndex > maxSlot) {
           maxSlot = d.slotIndex;
@@ -253,9 +254,11 @@ export class PhysicalTilePool {
   countCaughtChickens(): number {
     let count = 0;
     for (const ent of this.entities) {
-      if (ent.root.visible && ent.descriptor?.highlight.startsWith('chicken_')) {
-        count += 1;
-      }
+      const desc = ent.descriptor;
+      if (!ent.root.visible || !desc?.highlight.startsWith('chicken_')) continue;
+      // 暗杠下层三张不显示高亮，统一由杠顶计四张，避免出现满鸡却只显示捉到一张。
+      if (desc.zone === 'meld_gang') continue;
+      count += desc.zone === 'meld_gang_top' ? 4 : 1;
     }
     return count;
   }
@@ -387,6 +390,45 @@ export class PhysicalTilePool {
         done();
       }
     };
+  }
+
+  /** 抢杠成功后引擎只留下碰组。沿用该组原槽位，第四张从中间牌上方起飞。 */
+  getRobbedKongOrigin(side: TableSide, card: Card) {
+    const middle = this.entities.find(({ root, descriptor: d }) =>
+      root.visible && d?.side === side && d.zone === 'meld_peng' && d.subIndex === 1 &&
+      d.card?.rank === card.rank && d.card.suit === card.suit,
+    );
+    if (!middle) return undefined;
+    const origin = middle.targetPos.clone();
+    origin.y += TILE_D;
+    return origin;
+  }
+
+  /** 只取源家的牌和该侧尚未摸走的牌墙，逐层参与局部模拟。 */
+  getKongBlastTiles(side: TableSide): BlastTile[] {
+    const tiles: BlastTile[] = [];
+    for (const ent of this.entities) {
+      const desc = ent.descriptor;
+      if (!ent.root.visible || desc?.side !== side) continue;
+      const { zone } = desc;
+      switch (zone) {
+        case 'wall':
+        case 'hand':
+        case 'river':
+        case 'pending_discard':
+        case 'meld_peng':
+        case 'meld_gang':
+        case 'meld_gang_top':
+          tiles.push({
+            root: ent.root,
+            top: zone === 'meld_gang_top',
+            wall: zone === 'wall' ? (desc.subIndex === 1 ? 'upper' : 'lower') : undefined,
+            hand: zone === 'hand' ? (desc.card ? 'visible' : 'hidden') : undefined,
+            current: () => ent.root.visible && ent.descriptor?.side === side && ent.descriptor.zone === zone,
+          });
+      }
+    }
+    return tiles;
   }
 
   /** 同步新一帧逻辑牌描述子列表 */

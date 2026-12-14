@@ -192,6 +192,7 @@ export class CinematicStage {
     title: string;
     tone: 'gold' | 'jade' | 'pink' | 'ember';
     titleHeight?: number;
+    flash?: { position: T.Vector3; intensity: number };
   }): number {
     this.group.visible = opts.visible;
     if (!opts.visible) return 0;
@@ -231,6 +232,10 @@ export class CinematicStage {
     this.centerFill.color.setHex(beamColor);
     this.centerFill.position.set(opts.anchor.x, 2.6, opts.anchor.z + 2.1);
     this.centerFill.intensity = (opts.cinematic ? 10 : 1.8) * envelope;
+    if (opts.flash) {
+      this.centerFill.position.copy(opts.flash.position);
+      this.centerFill.intensity = opts.flash.intensity + 0.42 * envelope;
+    }
 
     this.floorAura.position.set(opts.anchor.x, 0.03, opts.anchor.z);
     this.floorAura.scale.setScalar(opts.cinematic ? 1.55 : 0.84);

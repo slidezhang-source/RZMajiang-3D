@@ -1,3 +1,6 @@
+import { KONG_DUEL_SECONDS } from '../world/KongBlast';
+import { STORM_SECONDS } from '../world/stormTimeline';
+import { CATCH_JI_ANIMATION_MS } from '@rz-client/components/gameEffectConfig';
 import { seatCues, tableCues } from './hu3d/bigHandEffects';
 
 export interface Cue {
@@ -20,15 +23,15 @@ add('基础动作', [
   ['bu', '补杠', '杠', 1.05],
   ['self', '自摸', '胡', 1.6],
   ['win', '点炮胡', '胡', 1.6, true],
-  ['multiWin', '一炮多响', '胡', 3.2, true],
+  ['multiWin', '一炮多响', '胡', STORM_SECONDS, true],
 ]);
 add('宣告与特殊胡', [
   ['ready', '报听', '铃', 1.4],
   ['charge', '冲锋鸡', '鸡', 1.5],
   ['responsible', '责任鸡', '鸡', 1.5, true],
   ['blossom', '杠上花', '四君子', 1.9],
-  ['after', '杠上炮', '菊', 1.9, true],
-  ['rob', '抢杠胡', '兰', 1.9, true],
+  ['after', '杠上炮', '菊', KONG_DUEL_SECONDS, true],
+  ['rob', '抢杠胡', '风', KONG_DUEL_SECONDS, true],
   ['sea', '海底自摸', '月', 2.1],
   ['seaWin', '海底点炮', '月', 2.1, true],
 ]);
@@ -54,7 +57,8 @@ add('翻鸡与结算', [
   ['gold', '翻出金鸡', '金翻', 4],
   ['flipped', '翻牌 · 单阶段', '单翻', 1.3],
   ['chicken', '揭鸡 · 单阶段', '揭', 1.3],
-  ['catch', '全桌捉鸡', '捉', 3],
+  ['catch', '全桌捉鸡', '捉', CATCH_JI_ANIMATION_MS / 1000],
+  ['fullJi', '满鸡', '满鸡', CATCH_JI_ANIMATION_MS / 1000],
   ['plain', '素瓜豆', '素', 1.8],
   ['pattern', '胡牌牌型分', '分', 1.5],
   ['collect', '收取牌型分', '收', 0.775],

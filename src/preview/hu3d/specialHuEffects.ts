@@ -1,10 +1,12 @@
 import * as T from 'three';
 import type { Card } from '@engine/types/card';
-import { RoundedTileFactory, TILE_D, TILE_W } from '../../world/RoundedTileFactory';
+import { RoundedTileFactory } from '../../world/RoundedTileFactory';
+import { BURST_RADIUS, burstAge } from '../../world/KongBlast';
+import { createRobWind, type RobFlight } from './robWind';
+import { createKongFirework } from './kongFirework';
 import type { Hu3DMaterials } from './materials';
 import {
   createCurvedPetalGeometry,
-  createJadeBlade,
   createRippleRings,
   createSparkleField,
   enableShadows,
@@ -105,7 +107,7 @@ function createBlossomMesh(
 }
 
 /** 构造 6 种特殊胡 / 海底 / 素瓜豆 3D 特效 */
-export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: RoundedTileFactory) {
+export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: RoundedTileFactory, camera: T.Camera) {
   const root = new T.Group();
   const scenes: Record<SpecialHuCueId, T.Group> = {
     blossom: new T.Group(),
@@ -182,20 +184,17 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
     return { tile, bamboos, flowers, sparks };
   })();
 
-  // 17: 杠上炮（源家 4 杠牌 -> 弃牌飞向赢家 + 朱金火菊 + 朱漆双符牌）
+  // 杠上炮：胡牌张飞向赢家，火菊、符牌和礼花留在放炮者面前。
   const afterRig = (() => {
     const g = scenes.after;
-    const kongTiles = Array.from({ length: 4 }, () => {
-      const m = new T.Mesh(tileFactory.geometry, tileFactory.getMaterials({ suit: 'wan', rank: 7 }));
-      m.castShadow = m.receiveShadow = true;
-      g.add(m);
-      return m;
-    });
-    const winnerGroup = new T.Group();
+    const tile = new T.Mesh(tileFactory.geometry, tileFactory.getMaterials(null));
+    tile.castShadow = tile.receiveShadow = true;
+    const firework = createKongFirework(mats);
+    const sourceGroup = new T.Group();
     const chry = createBlossomMesh('chrysanthemum', mats.petalEmber, mats.gold, 1.72);
-    chry.group.position.set(0, 0.72, -0.22);
+    chry.group.position.set(0, 0.84, 0);
     chry.group.rotation.x = 0.62;
-    winnerGroup.add(chry.group);
+    sourceGroup.add(chry.group);
 
     // 两侧朱漆嵌金符牌（含古篆「炮」纹贴图与金穗吊环）
     const plaques = [-1, 1].map((s) => {
@@ -213,55 +212,14 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
       pq.add(body, topBar, botBar, topRing);
       pq.position.set(s * 0.54, 0.48, 0.08);
       pq.rotation.z = s * -0.32;
-      winnerGroup.add(pq);
+      sourceGroup.add(pq);
       return pq;
     });
-    const sparks = createSparkleField(mats.starTex, 0xffc688, 12, 0.13);
-    winnerGroup.add(sparks.group);
-    g.add(winnerGroup);
-    return { kongTiles, winnerGroup, chry, plaques, sparks };
+    g.add(tile, sourceGroup, firework.group);
+    return { tile, sourceGroup, chry, plaques, firework };
   })();
 
-  // 18: 抢杠胡（补杠第 4 张被青玉短刃凌空截走 + 紫兰）
-  const robRig = (() => {
-    const g = scenes.rob;
-    const kongTiles = Array.from({ length: 4 }, () => {
-      const m = new T.Mesh(tileFactory.geometry, tileFactory.getMaterials({ suit: 'wan', rank: 7 }));
-      m.castShadow = m.receiveShadow = true;
-      g.add(m);
-      return m;
-    });
-    const blade = createJadeBlade(mats.jadeHook, mats.gold);
-    blade.scale.setScalar(1.05);
-    g.add(blade);
-
-    const winnerGroup = new T.Group();
-    const orchid = createBlossomMesh('orchid', mats.petalViolet, mats.gold, 1.48);
-    orchid.group.position.set(-0.46, 0.56, -0.14);
-    orchid.group.rotation.set(0.58, 0.25, 0.28);
-    winnerGroup.add(orchid.group);
-
-    // 右侧与左侧舒展翠玉兰叶，构图饱满且不穿模遮挡胡牌张
-    for (const [sx, rotZ] of [
-      [-1, 0.52],
-      [1, -0.58],
-    ]) {
-      const leaf = new T.Mesh(createCurvedPetalGeometry(0.14, 0.78, 0.14), mats.leafGreen);
-      leaf.position.set(sx * 0.26, 0.22, -0.16);
-      leaf.rotation.set(0.88, sx * 0.35, rotZ);
-      winnerGroup.add(leaf);
-    }
-    const winBlade = createJadeBlade(mats.jadeHook, mats.gold);
-    winBlade.scale.setScalar(0.85);
-    winBlade.position.set(0.46, 0.56, -0.1);
-    winBlade.rotation.set(0.24, 0, -0.52);
-    winnerGroup.add(winBlade);
-
-    const sparks = createSparkleField(mats.starTex, 0xbfa6ff, 14, 0.14);
-    winnerGroup.add(sparks.group);
-    g.add(winnerGroup);
-    return { kongTiles, blade, winBlade, winnerGroup, orchid, sparks };
-  })();
+  const robRig = createRobWind(scenes.rob, mats, tileFactory, camera);
 
   // 19: 海底自摸 / 海底点炮（金月升海 + 水面月影 + 碎月银波）
   function buildMoonScene(withSource: boolean) {
@@ -372,9 +330,10 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
 
   return {
     root,
-    update(id: SpecialHuCueId, t: number, actor: number, source: number, winningCard: Card): {
+    update(id: SpecialHuCueId, t: number, actor: number, source: number, winningCard: Card, flight?: RobFlight): {
       anchor: T.Vector3;
       meta: SpecialHuMeta;
+      flash?: { position: T.Vector3; intensity: number };
     } {
       (Object.keys(scenes) as SpecialHuCueId[]).forEach((k) => {
         scenes[k].visible = k === id;
@@ -409,92 +368,42 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
           sp.material.opacity = smooth(t, 0.2, 0.45) * exit * 0.75;
         });
       } else if (id === 'after') {
-        const g = scenes.after;
-        g.position.set(0, 0, 0);
-        const from = seatAnchor(source, 3.05, 0);
-        const to = seatAnchor(actor, 2.85, 0);
-        const srcYaw = (source * Math.PI) / 2;
-        const fly = smooth(t, 0.16, 0.56);
-        afterRig.kongTiles.forEach((m, i) => {
-          m.material = tileFactory.getMaterials(winningCard);
-          if (i < 3) {
-            const local = new T.Vector3((i - 1) * TILE_W, TILE_D * 0.5, 0).applyAxisAngle(new T.Vector3(0, 1, 0), srcYaw);
-            m.position.copy(from).add(local);
-            m.rotation.set(-Math.PI / 2, srcYaw, 0, 'YXZ');
-            m.scale.setScalar(1 - 0.15 * fly);
-          } else {
-            const p0 = from.clone().add(new T.Vector3(0, TILE_D * 1.5, 0));
-            const p1 = to.clone().add(new T.Vector3(0, 0.68, 0.34));
-            m.position.lerpVectors(p0, p1, fly);
-            m.position.y += Math.sin(Math.PI * fly) * 0.85;
-            m.rotation.set(
-              T.MathUtils.lerp(-Math.PI / 2, -0.28, fly),
-              T.MathUtils.lerp(srcYaw, viewYaw, fly),
-              0,
-              'YXZ',
-            );
-            m.scale.setScalar((1 + 0.52 * fly) * exit);
-          }
+        const from = seatAnchor(source, BURST_RADIUS);
+        const age = burstAge(t);
+        const { tile, sourceGroup, chry, plaques, firework } = afterRig;
+        const fly = smooth(age, -0.06, 0.49);
+        tile.material = tileFactory.getMaterials(winningCard);
+        tile.position.lerpVectors(from, anchor, fly);
+        tile.position.y = 0.46 + 0.66 * fly + Math.sin(Math.PI * fly) * 1.06;
+        tile.position.z += 0.1 * fly;
+        tile.rotation.set(-1.24 + fly * 0.98, viewYaw * fly, 0.1 * Math.sin(fly * Math.PI));
+        tile.scale.setScalar(smooth(t, 0, 0.1) * (1 + 0.52 * fly) * exit);
+
+        const bloom = easeOut(age / 0.34);
+        sourceGroup.position.copy(from);
+        sourceGroup.rotation.y = source === 1 ? -0.24 : source === 3 ? 0.24 : 0;
+        sourceGroup.scale.setScalar(1.52);
+        chry.setBloom(bloom);
+        chry.group.scale.setScalar(1.66 * bloom * exit);
+        chry.group.rotation.y = age * 0.57;
+        const swing = Math.sin(age * 19) * Math.exp(-Math.max(0, age) * 4) * 0.36 * bloom;
+        plaques.forEach((pq, i) => {
+          pq.scale.setScalar(smooth(age, -0.25, -0.06) * exit);
+          pq.rotation.z = (i === 0 ? 1 : -1) * (0.32 + swing);
         });
-        const bloom = smooth(t, 0.28, 0.6);
-        afterRig.winnerGroup.position.copy(to);
-        afterRig.winnerGroup.rotation.y = viewYaw;
-        afterRig.winnerGroup.scale.setScalar(1.68);
-        afterRig.chry.setBloom(bloom);
-        afterRig.chry.group.scale.setScalar(1.96 * bloom * exit);
-        afterRig.plaques.forEach((pq, i) => {
-          pq.scale.setScalar(smooth(t, 0.34 + i * 0.05, 0.56 + i * 0.05) * exit);
-        });
-        afterRig.sparks.sprites.forEach((sp, i) => {
-          sp.position.set(Math.cos(i * 2.1 + t) * 0.75, 0.45 + (i % 3) * 0.25, Math.sin(i * 1.7) * 0.35);
-          sp.material.opacity = bloom * exit * 0.75;
-        });
+        firework.group.position.copy(from);
+        firework.group.position.y = 1.28;
+        firework.update(age);
+        return {
+          anchor,
+          meta,
+          flash: {
+            position: firework.group.position,
+            intensity: smooth(age, -0.07, 0) * Math.exp(-Math.max(0, age) * 7) * 8,
+          },
+        };
       } else if (id === 'rob') {
-        const g = scenes.rob;
-        g.position.set(0, 0, 0);
-        const from = seatAnchor(source, 3.05, 0);
-        const to = seatAnchor(actor, 2.85, 0);
-        const srcYaw = (source * Math.PI) / 2;
-        const drop = smooth(t, 0.05, 0.28);
-        const intercept = smooth(t, 0.28, 0.62);
-
-        robRig.kongTiles.forEach((m, i) => {
-          m.material = tileFactory.getMaterials(winningCard);
-          if (i < 3) {
-            const local = new T.Vector3((i - 1) * TILE_W, TILE_D * 0.5, 0).applyAxisAngle(new T.Vector3(0, 1, 0), srcYaw);
-            m.position.copy(from).add(local);
-            m.rotation.set(-Math.PI / 2, srcYaw, 0, 'YXZ');
-          } else {
-            const hover = from.clone().add(new T.Vector3(0, 0.78 - drop * 0.26, 0));
-            const dest = to.clone().add(new T.Vector3(0, 0.72, 0.32));
-            m.position.lerpVectors(hover, dest, intercept);
-            m.position.y += Math.sin(Math.PI * intercept) * 0.78;
-            m.rotation.set(
-              T.MathUtils.lerp(-Math.PI / 2, -0.32, intercept),
-              T.MathUtils.lerp(srcYaw, viewYaw, intercept),
-              0,
-              'YXZ',
-            );
-            m.scale.setScalar((1 + 0.5 * intercept) * exit);
-          }
-        });
-
-        const slash = smooth(t, 0.2, 0.58);
-        const bladeOrigin = new T.Vector3().lerpVectors(from, to, smooth(t, 0.26, 0.55));
-        robRig.blade.position.copy(bladeOrigin).add(new T.Vector3(0, 0.92 + (1 - slash) * 0.45, 0));
-        robRig.blade.rotation.set(0.35, viewYaw, -0.65 + slash * 0.45);
-        robRig.blade.scale.setScalar(1.62 * smooth(t, 0.16, 0.3) * (1 - smooth(t, 0.58, 0.78)));
-
-        const bloom = smooth(t, 0.46, 0.78);
-        robRig.winnerGroup.position.copy(to);
-        robRig.winnerGroup.rotation.y = viewYaw;
-        robRig.winnerGroup.scale.setScalar(1.6 * bloom * exit);
-        robRig.winBlade.rotation.z = -0.52 + (1 - bloom) * 0.35;
-        robRig.orchid.setBloom(bloom);
-        robRig.sparks.sprites.forEach((sp, i) => {
-          sp.position.set(Math.cos(i * 2.2) * 0.65, 0.4 + (i % 3) * 0.22, Math.sin(i * 2.2) * 0.35);
-          sp.material.opacity = bloom * exit * 0.7;
-        });
+        return { anchor, meta, flash: robRig.update(t, actor, source, winningCard, anchor, flight) };
       } else if (id === 'sea' || id === 'seaWin') {
         const g = scenes[id];
         const rig = id === 'seaWin' ? seaWinRig : seaRig;
@@ -561,6 +470,8 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
       return { anchor, meta };
     },
     dispose() {
+      afterRig.firework.dispose();
+      robRig.dispose();
       root.traverse((obj) => {
         if (obj instanceof T.Mesh) obj.geometry.dispose();
       });

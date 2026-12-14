@@ -1,3 +1,4 @@
+import { createActionLabels } from '../preview/actionLabels';
 import { createActionPieces } from '../preview/actionPieces';
 import type { Action } from '../preview/ink';
 import { createHu3DEffects, huCueIds, type Hu3DCueId } from '../preview/hu3d';
@@ -8,6 +9,7 @@ import type { PlayerId } from '@engine/types/game';
 import type { GameEffect } from '@rz-client/state/gameReducer';
 import type {
   CameraViewMode,
+  FullJiSeat,
   PhysicalTileDescriptor,
   TableSide,
   TileInteractionMeta,
@@ -17,12 +19,14 @@ import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
 import { WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W } from './RoundedTileFactory';
 import { shuffleTimeline } from './ShuffleTimeline';
+import { KongBlast, MATCH_WIND_POWER } from './KongBlast';
 import { PhysicalTilePool } from './PhysicalTilePool';
 import { BaoTingSpotlight, type BaoTingCue } from './BaoTingSpotlight';
 import { ChickenFinish } from './ChickenFinish';
 import { PlayerCoinStacks } from './ScoreCoins';
 import { Settlement3DStage } from './Settlement3D';
 import { BasicHuEffect3D, type BasicHuMode } from './BasicHuEffect3D';
+import { STORM_SECONDS, STRIKE_TIMES } from './stormTimeline';
 import { MultiPaoStorm3D } from './MultiPaoStorm3D';
 import { SpatialAudioManager } from './AudioManager';
 
@@ -151,11 +155,13 @@ export class MahjongWorld {
       this.tilePool.factory,
       this.chickenFinish,
       this.coinStacks.assets,
+      this.hu3d.fullJi,
     );
     this.scene.add(this.tableEnv.group);
     this.scene.add(
       this.tilePool.group,
       this.baoTingLight.group,
+      this.actionLabels.group,
       this.basicHu3d.group,
       this.multiPaoStorm.group,
       this.hu3d.group,
@@ -230,30 +236,31 @@ export class MahjongWorld {
       },
       // 直接驱动演出对象，不触发声音、出牌或结算回调。
       ...(['zimo', 'dianpao'] as const).map((mode) => () => {
+        this.actionLabels.show(this.camera, '胡', [0], 0.5);
         this.basicHu3d.prepare(mode, 0, 1);
         this.basicHu3d.update(
           mode,
-          mode === 'zimo' ? 0.45 : 0.16,
+          mode === 'zimo' ? 0.45 : 0.1,
+          this.camera.quaternion,
           0,
           new THREE.Vector3(0, 0.4, 4),
-          1,
-          1,
         );
         this.drawScene();
+        this.actionLabels.hide();
         this.basicHu3d.close();
       }),
       () => {
         this.multiPaoStorm.prepare(1);
         // 落叶使用带透明裁剪的实例阴影，三道闪电在不同时间可见。
         this.renderer.shadowMap.needsUpdate = true;
-        for (const t of [0.12, 0.36, 0.6]) {
-          this.multiPaoStorm.update(t, this.camera.quaternion);
+        for (const at of STRIKE_TIMES) {
+          this.multiPaoStorm.update((at + 0.02) / STORM_SECONDS, this.camera);
           this.drawScene();
         }
         this.multiPaoStorm.close();
       },
       ...huCueIds.map((id) => () => {
-        this.hu3d.update(id, id === 'breakBell' ? 0.46 : 0.56, 0, 1, card);
+        this.hu3d.update(id, id === 'rob' ? 0.39 : id === 'breakBell' ? 0.46 : 0.56, 0, 1, card);
         this.drawScene();
         this.hu3d.group.visible = false;
       }),
@@ -262,8 +269,8 @@ export class MahjongWorld {
         flip.render(1400);
         this.drawScene();
         flip.close();
-        const catchJi = this.startCatchJi([card, chicken], [chicken]);
-        catchJi.render(700);
+        const catchJi = this.startCatchJi([card, chicken], [chicken], [{ side: 0, cards: [chicken] }]);
+        catchJi.render(1600);
         this.drawScene();
         catchJi.close();
       },
@@ -315,8 +322,10 @@ export class MahjongWorld {
     });
     this.coinStacks.update({});
     this.pieces?.group.removeFromParent();
+    this.actionLabels.hide();
     this.basicHu3d.close();
     this.multiPaoStorm.close();
+    this.kongBlast = undefined;
     this.hu3d.group.visible = false;
     this.baoTingLight.setCue(null, 0);
     this.settlement3d.reset();
@@ -336,7 +345,8 @@ export class MahjongWorld {
       this.settlement3d.group.visible ||
       this.hu3d.stageLit
     );
-    this.renderer.render(this.scene, this.camera);
+    if (this.kongBlast) this.kongBlast.draw(() => this.renderer.render(this.scene, this.camera));
+    else this.renderer.render(this.scene, this.camera);
   }
 
   private setupLights(): void {
@@ -558,44 +568,34 @@ export class MahjongWorld {
   };
 
   private pieces?: ReturnType<typeof createActionPieces>;
+  private readonly actionLabels = createActionLabels();
   private readonly basicHu3d = new BasicHuEffect3D();
   private readonly multiPaoStorm = new MultiPaoStorm3D();
+  private kongBlast?: KongBlast;
   private readonly hu3d: ReturnType<typeof createHu3DEffects>;
   private readonly settlement3d: Settlement3DStage;
 
-  startAction(side: TableSide, card: Card, sourceSide?: TableSide) {
-    const pieces=this.pieces??=createActionPieces(this.tilePool.factory);
+  startAction(side: TableSide, card: Card) {
+    const pieces = this.pieces ??= createActionPieces(this.tilePool.factory);
     this.scene.add(pieces.group);
     this.requestFrame();
     pieces.setCard(card);
-    const angle=SIDE_ROTATIONS[side];
-    pieces.group.position.set(Math.sin(angle)*3.4,0.72,Math.cos(angle)*3.4);
-    const fromOffset =
-      sourceSide !== undefined && sourceSide !== side
-        ? new THREE.Vector3(
-            Math.sin(SIDE_ROTATIONS[sourceSide]) * 3.4 - pieces.group.position.x,
-            0,
-            Math.cos(SIDE_ROTATIONS[sourceSide]) * 3.4 - pieces.group.position.z,
-          )
-        : null;
-    const facing=new THREE.Quaternion();
-    const axis=new THREE.Vector3(0,1,0);
-    const gaze=new THREE.Vector3();
+    const angle = SIDE_ROTATIONS[side];
+    pieces.group.position.set(Math.sin(angle) * 3.4, 0.72, Math.cos(angle) * 3.4);
+    const gaze = new THREE.Vector3();
+    const seats = [side];
     return {
-      render:(t:number,style:string,action:Action,concealed:boolean)=>{
+      render: (t: number, style: string, action: Action, concealed: boolean) => {
         this.camera.getWorldDirection(gaze);
-        pieces.group.rotation.y=Math.atan2(-gaze.x,-gaze.z);
-        facing.setFromAxisAngle(axis,-pieces.group.rotation.y).multiply(this.camera.quaternion);
-        pieces.group.scale.setScalar(1.16*Math.min(1,t*14,(1-t)*9));
-        pieces.update(t,style,action,concealed,facing,true);
-        if (action === '胡' && fromOffset) {
-          const blend = THREE.MathUtils.smoothstep(t, 0.08, 0.52);
-          pieces.tiles[0].position.addScaledVector(fromOffset, 1 - blend);
-        }
-        // 碰杠使用牌池中的真实移牌，动作字在触发座位呈现。
-        if(action!=='胡')for(const tile of pieces.tiles)tile.visible=false;
+        pieces.group.rotation.y = Math.atan2(-gaze.x, -gaze.z);
+        pieces.group.scale.setScalar(1.16 * Math.min(1, t * 14, (1 - t) * 9));
+        pieces.update(t, style, action, concealed, true);
+        // 碰杠使用牌池中的真实移牌。
+        for (const tile of pieces.tiles) tile.visible = false;
+        this.actionLabels.show(this.camera, action, seats, t, style === 'B');
       },
-      close:()=>{
+      close: () => {
+        this.actionLabels.hide();
         pieces.group.removeFromParent();
         this.renderer.shadowMap.needsUpdate = true;
         this.requestFrame();
@@ -603,31 +603,34 @@ export class MahjongWorld {
     };
   }
 
-  /** 普通胡牌专属 3D 演出：自摸聚光天光柱 / 放炮分叉惊雷，精准打在胡牌者手牌最右侧的胡牌张上 */
+  /** 自摸光柱落在胡牌张上，点炮闪电落在放炮者面前 */
   startBasicHu(actorSide: TableSide, sourceSide?: TableSide) {
     const mode: BasicHuMode =
       sourceSide !== undefined && sourceSide !== actorSide ? 'dianpao' : 'zimo';
     if (this.basicHu3d.group.parent !== this.scene) {
       this.scene.add(this.basicHu3d.group);
     }
+    const winners = [actorSide];
     this.basicHu3d.prepare(mode, actorSide, sourceSide);
     if (mode === 'zimo') this.audio.playZimoBeam();
     else this.audio.playDianpaoLightning();
     this.requestFrame();
     return {
       render: (t: number) => {
+        this.actionLabels.show(this.camera, '胡', winners, t);
         const target = this.tilePool.getWinningTileTarget(actorSide, this.tileSize);
         const dim = this.basicHu3d.update(
           mode,
           t,
+          this.camera.quaternion,
           actorSide,
           target.position,
           target.scale,
-          sourceSide,
         );
         this.applySceneDim(dim);
       },
       close: () => {
+        this.actionLabels.hide();
         this.basicHu3d.close();
         this.applySceneDim(0);
         this.renderer.shadowMap.needsUpdate = true;
@@ -637,7 +640,7 @@ export class MahjongWorld {
   }
 
   /** 一炮多响放炮者局部专属 3D 风暴：狂风呼啸、倾盆斜雨、连环惊雷、落叶吹散、浸湿局部座位 */
-  startMultiPaoStorm(paoSide: TableSide) {
+  startMultiPaoStorm(paoSide: TableSide, winners: readonly TableSide[] = []) {
     if (this.multiPaoStorm.group.parent !== this.scene) {
       this.scene.add(this.multiPaoStorm.group);
     }
@@ -646,11 +649,13 @@ export class MahjongWorld {
     this.requestFrame();
     return {
       render: (t: number) => {
-        const dim = this.multiPaoStorm.update(t, this.camera.quaternion);
+        this.actionLabels.show(this.camera, '胡', winners, t);
+        const dim = this.multiPaoStorm.update(t, this.camera);
         this.applySceneDim(dim);
       },
       close: () => {
         stopSound?.();
+        this.actionLabels.hide();
         this.multiPaoStorm.close();
         this.applySceneDim(0);
         this.renderer.shadowMap.needsUpdate = true;
@@ -665,13 +670,30 @@ export class MahjongWorld {
       this.scene.add(this.hu3d.group);
     }
     this.hu3d.group.visible = true;
+    const rob = cueId === 'rob' && sourceSide !== actorSide;
+    const blast = cueId === 'after' || rob
+      ? new KongBlast(
+          SIDE_ROTATIONS[sourceSide],
+          () => this.tilePool.getKongBlastTiles(sourceSide),
+          rob ? { kind: 'wind', winnerYaw: SIDE_ROTATIONS[actorSide], power: MATCH_WIND_POWER } : undefined,
+        )
+      : undefined;
+    if (blast) this.kongBlast = blast;
     this.requestFrame();
     return {
       render: (t: number) => {
-        const dim = this.hu3d.update(cueId, t, actorSide, sourceSide, card);
+        blast?.update(t);
+        const target = rob ? this.tilePool.getWinningTileTarget(actorSide, this.tileSize) : undefined;
+        if (blast && target) blast.coveredTile = target.root;
+        const dim = this.hu3d.update(cueId, t, actorSide, sourceSide, card, target && {
+          origin: this.tilePool.getRobbedKongOrigin(sourceSide, card),
+          target,
+          power: MATCH_WIND_POWER,
+        });
         this.applySceneDim(dim);
       },
       close: () => {
+        if (blast && this.kongBlast === blast) this.kongBlast = blast.finish();
         this.hu3d.group.visible = false;
         this.applySceneDim(0);
         this.renderer.shadowMap.needsUpdate = true;
@@ -700,11 +722,12 @@ export class MahjongWorld {
   }
 
   /** 全桌捉鸡纯 3D 扫桌波纹与鸡牌陈列 */
-  startCatchJi(jiCards: Card[], goldCards: Card[]) {
+  startCatchJi(jiCards: Card[], goldCards: Card[], fullJiSeats: FullJiSeat[] = []) {
     const session = this.settlement3d.startCatchJi(
       jiCards,
       goldCards,
       () => this.tilePool.countCaughtChickens(),
+      fullJiSeats,
     );
     this.requestFrame();
     return {
@@ -846,8 +869,10 @@ export class MahjongWorld {
     this.machineActive = true;
     this.notifyTileFlight();
     this.baoTingLight.setCue(null, this.clock.elapsedTime);
+    this.actionLabels.hide();
     this.basicHu3d.close();
     this.multiPaoStorm.close();
+    this.kongBlast = undefined;
     this.hu3d.group.visible = false;
     this.applySceneDim(0);
     this.settlement3d.reset();
@@ -914,6 +939,7 @@ export class MahjongWorld {
 
     const elapsed = this.clock.getElapsedTime();
     this.baoTingLight.setCue(params.baoTingCue ?? null, elapsed);
+    if (!params.descriptors.some((tile) => tile.zone === 'hand')) this.kongBlast = undefined;
     this.tilePool.syncDescriptors(params.descriptors, {
       hoveredHandIndex: this.hoveredHandIndex,
       touchSelectedHandIndex: this.touchSelectedHandIndex,
@@ -1059,6 +1085,7 @@ export class MahjongWorld {
     this.tilePool.cancelShuffle();
     this.tableEnv.endMachineShuffle();
     this.baoTingLight.dispose();
+    this.actionLabels.dispose();
     this.basicHu3d.dispose();
     this.multiPaoStorm.dispose();
     this.hu3d.dispose();

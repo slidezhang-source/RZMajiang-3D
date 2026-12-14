@@ -17,7 +17,9 @@ import {
 import { rankDiscardTingCandidates } from '@rz-client/components/discardTingValue';
 import {
   buildChickenHighlightRules,
+  chickenTileStatus,
   type ChickenHighlightRules,
+  type ChickenTileZone,
 } from '@rz-client/components/chickenHighlightState';
 import {
   chickenHighlightMode,
@@ -26,7 +28,7 @@ import {
 } from '@rz-client/components/settlementVisibility';
 import { recommendedDiscardIndex } from '@rz-client/components/playerHandRecommendation';
 import { tableSeatIndex } from '@rz-client/components/TableSeats';
-import type { TableSide } from './types';
+import type { FullJiSeat, TableSide } from './types';
 
 export interface InteractionDerived {
   selfPlayer: PlayerView;
@@ -57,6 +59,7 @@ export interface SettlementVisualDerived {
   settlementReady: boolean;
   chickenHighlightRules: ChickenHighlightRules | null;
   highlightMode: ChickenHighlightMode;
+  fullJiSeats: FullJiSeat[];
 }
 
 /** 将玩家逻辑 ID 映射为 3D 牌桌四向方位（自动适配四人 / 三丁拐三人 / 二丁拐两人） */
@@ -288,6 +291,32 @@ export function computeTingAnalysis(
   };
 }
 
+// 只读结算快照。revealedJi 已剔除被碰、杠或胡走的弃牌，不能再叠加牌河。
+function fullJiSeats(state: UIState, rules: ChickenHighlightRules): FullJiSeat[] {
+  const seats: FullJiSeat[] = [];
+  const activeIds = state.players.map((player) => player.id);
+  for (const id of activeIds) {
+    const snapshot = state.settlement?.playerCards?.[id];
+    if (!snapshot) continue;
+    const counts = new Map<string, number>();
+    const cards: Card[] = [];
+    function count(card: Card, zone: ChickenTileZone) {
+      const status = chickenTileStatus(rules, id, zone, card);
+      if (!status || status === 'reverse') return;
+      const key = cardKey(card);
+      const total = (counts.get(key) ?? 0) + 1;
+      counts.set(key, total);
+      if (total === 4) cards.push(card);
+    }
+    for (const card of snapshot.hand) count(card, 'hand');
+    for (const card of snapshot.pengArea) count(card, 'meld');
+    for (const gang of snapshot.gangArea) for (const card of gang.cards) count(card, 'meld');
+    for (const { card } of snapshot.revealedJi) count(card, 'revealed');
+    if (cards.length) seats.push({ side: resolveTableSide(activeIds, state.selfPlayerId, id), cards });
+  }
+  return seats;
+}
+
 export function computeSettlementVisuals(state: UIState): SettlementVisualDerived {
   const hasSettlement = Boolean(state.settlement);
   const settlementReady = shouldShowSettlement(hasSettlement, true, state.gameEffects);
@@ -310,5 +339,8 @@ export function computeSettlementVisuals(state: UIState): SettlementVisualDerive
     settlementReady,
     chickenHighlightRules,
     highlightMode,
+    fullJiSeats: highlightMode === 'animated' && chickenHighlightRules
+      ? fullJiSeats(state, chickenHighlightRules)
+      : [],
   };
 }
