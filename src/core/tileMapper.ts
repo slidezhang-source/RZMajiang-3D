@@ -1,4 +1,4 @@
-import { cardEq, cardKey, type Card } from '@engine/types/card';
+import { cardEq, cardKey, cardSort, type Card } from '@engine/types/card';
 import type { PlayerId } from '@engine/types/game';
 import type { UIState } from '@rz-client/state/gameReducer';
 import {
@@ -66,7 +66,47 @@ export class TileIdentityTracker {
 
     const activeIds = state.players.map((p) => p.id);
     const drafts: LogicalTileDraft[] = [];
+    const authoritativeSettlement =
+      state.settlement ?? state.gameEffects.find((e) => e.settlement)?.settlement ?? null;
     const hasSettlement = Boolean(state.settlement);
+
+    // 识别当前已触发胡牌的玩家及其胡牌张（无论是自摸还是放炮胡，均立即扑倒手牌并将胡牌张置于最右侧留出间距）
+    const WIN_EFFECT_KINDS = new Set([
+      'hu',
+      'gang_shang_hua',
+      'gang_shang_pao',
+      'qiang_gang',
+      'sea_draw',
+      'sea_discard',
+      'big_hand',
+    ]);
+    const winningCardByPlayer = new Map<PlayerId, Card>();
+    if (authoritativeSettlement && authoritativeSettlement.paymentType !== 'liuju') {
+      const winners =
+        authoritativeSettlement.huPlayers ??
+        (authoritativeSettlement.huPlayer !== null ? [authoritativeSettlement.huPlayer] : []);
+      for (const wid of winners) {
+        const wCard =
+          authoritativeSettlement.huDetails?.[wid]?.winningCard ??
+          authoritativeSettlement.winningCard;
+        if (wCard) winningCardByPlayer.set(wid, wCard);
+      }
+    }
+    for (const eff of state.gameEffects) {
+      if (WIN_EFFECT_KINDS.has(eff.kind) && eff.card && !winningCardByPlayer.has(eff.player)) {
+        winningCardByPlayer.set(eff.player, eff.card);
+      }
+    }
+    // 一炮多响或胡牌日志已先于 SETTLE 到达时，立即把所有点炮胡/自摸胡牌家及其胡牌张全部纳入扑倒置右集合
+    for (const log of state.logEntries) {
+      if (
+        (log.action === 'dian_pao_hu' || log.action === 'zimo') &&
+        log.card &&
+        !winningCardByPlayer.has(log.player)
+      ) {
+        winningCardByPlayer.set(log.player, log.card);
+      }
+    }
 
     // 找出每位玩家报听时打出的宣言牌（在牌河中横置展示）
     const baoTingRiverIndexByPlayer = new Map<PlayerId, number>();
@@ -140,10 +180,36 @@ export class TileIdentityTracker {
       const side = resolveTableSide(activeIds, state.selfPlayerId, player.id);
       const isSelf = player.id === state.selfPlayerId;
 
-      // 结算时优先使用权威公开手牌
-      const settledCards = state.settlement?.playerCards?.[player.id]?.hand ?? null;
-      const handCards = settledCards ?? player.hand;
-      const opponentLocked = !isSelf && !hasSettlement && Boolean(player.isBaoTing);
+      // 结算或胡牌触发时优先使用权威公开手牌；胡牌者无论自摸还是放炮胡，均将胡的那张牌单独排到最右边
+      const playerWinCard = winningCardByPlayer.get(player.id) ?? null;
+      const isWinningPlayer = playerWinCard !== null;
+      const settledCards =
+        authoritativeSettlement?.playerCards?.[player.id]?.hand ?? null;
+      const rawHandCards = settledCards ?? player.hand;
+      let handCards: Card[] | null = rawHandCards;
+      if (isWinningPlayer && playerWinCard && rawHandCards) {
+        const ordered = [...rawHandCards];
+        if (ordered.length % 3 === 2) {
+          let winIdx = -1;
+          for (let k = ordered.length - 1; k >= 0; k--) {
+            if (cardEq(ordered[k], playerWinCard)) {
+              winIdx = k;
+              break;
+            }
+          }
+          if (winIdx >= 0) {
+            const [picked] = ordered.splice(winIdx, 1);
+            handCards = [...cardSort(ordered), picked];
+          } else {
+            handCards = ordered;
+          }
+        } else if (ordered.length % 3 === 1) {
+          // 放炮胡在权威结算快照到达前的瞬时帧：将吃进的放炮牌直接补在手牌最右边
+          handCards = [...cardSort(ordered), { ...playerWinCard }];
+        }
+      }
+      const isHandRevealedFlat = hasSettlement || isWinningPlayer;
+      const opponentLocked = !isSelf && !isHandRevealedFlat && Boolean(player.isBaoTing);
 
       // 开局换牌飞出过场中的扣牌
       const exAnim = state.exchangeAnimation;
@@ -185,9 +251,12 @@ export class TileIdentityTracker {
           });
         });
       } else {
+        const rawCount = Math.max(0, player.handCount - outgoingCount);
         const effectiveHandCount = handCards
           ? handCards.length
-          : Math.max(0, player.handCount - outgoingCount);
+          : isWinningPlayer && rawCount % 3 === 1
+          ? rawCount + 1
+          : rawCount;
 
         const bestIndex =
           isSelf && handCards
@@ -197,13 +266,17 @@ export class TileIdentityTracker {
             : -1;
 
         for (let i = 0; i < effectiveHandCount; i++) {
-          const card = opponentLocked ? null : handCards?.[i] ?? null;
-          const hasDrawnGap =
-            isSelf &&
-            !hasSettlement &&
-            !state.exchange &&
-            state.lastDrawnIndex !== null &&
-            i === state.lastDrawnIndex;
+          const isWinningRightmostTile = isWinningPlayer && i === effectiveHandCount - 1;
+          const card = opponentLocked
+            ? null
+            : handCards?.[i] ?? (isWinningRightmostTile ? playerWinCard : null);
+          const hasDrawnGap = isWinningPlayer
+            ? isWinningRightmostTile
+            : isSelf &&
+              !isHandRevealedFlat &&
+              !state.exchange &&
+              state.lastDrawnIndex !== null &&
+              i === state.lastDrawnIndex;
 
           let interactionMeta: PhysicalTileDescriptor['interaction'];
           let isDimmed = false;
@@ -211,7 +284,7 @@ export class TileIdentityTracker {
           let isBestTing = false;
           let isExchangeSelected = false;
 
-          if (isSelf && card && !hasSettlement) {
+          if (isSelf && card && !isHandRevealedFlat) {
             if (state.exchange && state.promptMode === 'exchange') {
               const rules = state.exchange.rules;
               const locked = state.exchange.submitted.includes(player.id) || !state.waitingForHuman;
@@ -280,7 +353,7 @@ export class TileIdentityTracker {
 
           const isRecommended =
             isSelf &&
-            !hasSettlement &&
+            !isHandRevealedFlat &&
             interaction.handInteractionMode === 'normal' &&
             interaction.recommendedHandIndex === i;
 
@@ -293,7 +366,7 @@ export class TileIdentityTracker {
             side,
             playerId: player.id,
             slotIndex: i,
-            subIndex: hasSettlement ? 1 : 0, // subIndex=1 标记结算推倒平摊态
+            subIndex: isHandRevealedFlat ? 1 : 0, // subIndex=1 标记胡牌/结算推倒平摊亮面态
             groupTotal: effectiveHandCount,
             hasDrawnGap,
             isBaoTing: Boolean(player.isBaoTing),
@@ -594,6 +667,7 @@ export class TileIdentityTracker {
           cardKey(p.card) === targetKey &&
           (p.playerId === draft.playerId ||
             p.zone === 'pending_discard' ||
+            (draft.zone === 'hand' && draft.subIndex === 1 && draft.hasDrawnGap && p.zone === 'river') ||
             ((draft.zone === 'meld_peng' || draft.zone === 'meld_gang') && p.zone === 'river')),
       );
       if (matchIdx >= 0) {

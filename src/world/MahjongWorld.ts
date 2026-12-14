@@ -22,6 +22,8 @@ import { BaoTingSpotlight, type BaoTingCue } from './BaoTingSpotlight';
 import { ChickenFinish } from './ChickenFinish';
 import { PlayerCoinStacks } from './ScoreCoins';
 import { Settlement3DStage } from './Settlement3D';
+import { BasicHuEffect3D, type BasicHuMode } from './BasicHuEffect3D';
+import { MultiPaoStorm3D } from './MultiPaoStorm3D';
 import { SpatialAudioManager } from './AudioManager';
 
 export interface MahjongWorldCallbacks {
@@ -155,6 +157,8 @@ export class MahjongWorld {
     this.scene.add(
       this.tilePool.group,
       this.baoTingLight.group,
+      this.basicHu3d.group,
+      this.multiPaoStorm.group,
       this.hu3d.group,
       this.settlement3d.group,
       this.coinStacks.group,
@@ -382,6 +386,8 @@ export class MahjongWorld {
   };
 
   private pieces?: ReturnType<typeof createActionPieces>;
+  private readonly basicHu3d = new BasicHuEffect3D();
+  private readonly multiPaoStorm = new MultiPaoStorm3D();
   private readonly hu3d: ReturnType<typeof createHu3DEffects>;
   private readonly settlement3d: Settlement3DStage;
 
@@ -419,6 +425,62 @@ export class MahjongWorld {
       },
       close:()=>{
         pieces.group.removeFromParent();
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestFrame();
+      },
+    };
+  }
+
+  /** 普通胡牌专属 3D 演出：自摸聚光天光柱 / 放炮分叉惊雷，精准打在胡牌者手牌最右侧的胡牌张上 */
+  startBasicHu(actorSide: TableSide, sourceSide?: TableSide) {
+    const mode: BasicHuMode =
+      sourceSide !== undefined && sourceSide !== actorSide ? 'dianpao' : 'zimo';
+    if (this.basicHu3d.group.parent !== this.scene) {
+      this.scene.add(this.basicHu3d.group);
+    }
+    this.basicHu3d.prepare(mode, actorSide, sourceSide);
+    if (mode === 'zimo') this.audio.playZimoBeam();
+    else this.audio.playDianpaoLightning();
+    this.requestFrame();
+    return {
+      render: (t: number) => {
+        const target = this.tilePool.getWinningTileTarget(actorSide, this.tileSize);
+        const dim = this.basicHu3d.update(
+          mode,
+          t,
+          actorSide,
+          target.position,
+          target.scale,
+          sourceSide,
+        );
+        this.applySceneDim(dim);
+      },
+      close: () => {
+        this.basicHu3d.close();
+        this.applySceneDim(0);
+        this.renderer.shadowMap.needsUpdate = true;
+        this.requestFrame();
+      },
+    };
+  }
+
+  /** 一炮多响放炮者局部专属 3D 风暴：狂风呼啸、倾盆斜雨、连环惊雷、落叶吹散、浸湿局部座位 */
+  startMultiPaoStorm(paoSide: TableSide) {
+    if (this.multiPaoStorm.group.parent !== this.scene) {
+      this.scene.add(this.multiPaoStorm.group);
+    }
+    this.multiPaoStorm.prepare(paoSide);
+    const stopSound = this.audio.playMultiPaoStorm();
+    this.requestFrame();
+    return {
+      render: (t: number) => {
+        const dim = this.multiPaoStorm.update(t, this.camera.quaternion);
+        this.applySceneDim(dim);
+      },
+      close: () => {
+        stopSound?.();
+        this.multiPaoStorm.close();
+        this.applySceneDim(0);
         this.renderer.shadowMap.needsUpdate = true;
         this.requestFrame();
       },
@@ -612,6 +674,8 @@ export class MahjongWorld {
     this.machineActive = true;
     this.notifyTileFlight();
     this.baoTingLight.setCue(null, this.clock.elapsedTime);
+    this.basicHu3d.close();
+    this.multiPaoStorm.close();
     this.hu3d.group.visible = false;
     this.applySceneDim(0);
     this.settlement3d.reset();
@@ -693,15 +757,21 @@ export class MahjongWorld {
       this.warmedSpotlight = true;
       const group = this.baoTingLight.group;
       const visible = group.visible;
+      const basicHuVisible = this.basicHu3d.group.visible;
+      const stormVisible = this.multiPaoStorm.group.visible;
       const huVisible = this.hu3d.group.visible;
       const settleVisible = this.settlement3d.group.visible;
       group.visible = true;
+      this.basicHu3d.group.visible = true;
+      this.multiPaoStorm.group.visible = true;
       this.hu3d.group.visible = true;
       this.settlement3d.group.visible = true;
       try {
         void this.renderer.compileAsync(this.scene, this.camera);
       } finally {
         group.visible = visible;
+        this.basicHu3d.group.visible = basicHuVisible;
+        this.multiPaoStorm.group.visible = stormVisible;
         this.hu3d.group.visible = huVisible;
         this.settlement3d.group.visible = settleVisible;
       }
@@ -789,12 +859,16 @@ export class MahjongWorld {
     }
 
     const action = this.pieces?.group.parent === this.scene;
+    const basicHuPlaying = this.basicHu3d.group.visible;
+    const stormPlaying = this.multiPaoStorm.group.visible;
     const hu3dPlaying = this.hu3d.group.visible;
     const settlement3dPlaying = this.settlement3d.group.visible;
     if (
       this.tilePool.tilesMoving ||
       holdCamera ||
       (action && this.pieces?.tiles.some(tile => tile.visible)) ||
+      basicHuPlaying ||
+      stormPlaying ||
       hu3dPlaying ||
       settlement3dPlaying
     ) {
@@ -805,6 +879,8 @@ export class MahjongWorld {
       this.tilePool.tilesMoving ||
       holdCamera ||
       action ||
+      basicHuPlaying ||
+      stormPlaying ||
       hu3dPlaying ||
       settlement3dPlaying ||
       spotlightMoving ||
@@ -833,6 +909,8 @@ export class MahjongWorld {
     this.tilePool.cancelShuffle();
     this.tableEnv.endMachineShuffle();
     this.baoTingLight.dispose();
+    this.basicHu3d.dispose();
+    this.multiPaoStorm.dispose();
     this.hu3d.dispose();
     this.settlement3d.dispose();
     this.coinStacks.dispose();

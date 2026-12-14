@@ -112,7 +112,8 @@ function tick(now: number) {
   }
   const c = list[idx];
   const choices = document.querySelector<HTMLElement>('nav[aria-label="风格"]')!;
-  const hu3dActive = isHu3DCue(c.id);
+  const hu3dActive =
+    isHu3DCue(c.id) || c.id === 'self' || c.id === 'win' || c.id === 'multiWin';
   choices.hidden = hu3dActive || original(c.id) || c.group === '翻鸡与结算';
   compareBtn.hidden = !hu3dActive;
   document.querySelector('h2')!.textContent = list.length > 1 ? picker.value + ' · ' + c.name : c.name;

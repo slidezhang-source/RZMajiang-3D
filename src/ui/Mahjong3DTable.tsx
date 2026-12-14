@@ -823,6 +823,22 @@ export default function Mahjong3DTable() {
       ? '⇄ 对家互换手牌'
       : null;
 
+  const dianPaoWinnerCount = useMemo(() => {
+    const fromSettlement =
+      state.settlement?.paymentType === 'dianpao'
+        ? state.settlement.huPlayers?.length ?? 1
+        : 0;
+    let fromLogs = 0;
+    for (const entry of state.logEntries) {
+      if (entry.action === 'dian_pao_hu') fromLogs += 1;
+    }
+    const fromEffects = state.gameEffects.filter(
+      (e) => e.kind === 'hu' && e.sourcePlayer !== undefined,
+    ).length;
+    return Math.max(fromSettlement, fromLogs, fromEffects);
+  }, [state.settlement, state.logEntries, state.gameEffects]);
+  const isMultiPao = dianPaoWinnerCount >= 2;
+
   return (
     <TableSeats.Provider value={activeIds}>
       <div className="rz3d-stage" data-game-table="true" data-shuffling={shuffling}>
@@ -836,6 +852,7 @@ export default function Mahjong3DTable() {
             (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
           settingsOpen={openPopup === 'settings'}
           shuffling={shuffling}
+          isMultiPao={isMultiPao}
           activeKong={state.activeKong}
           effect={state.gameEffects[0]}
           selfPlayerId={state.selfPlayerId}
