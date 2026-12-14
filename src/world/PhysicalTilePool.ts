@@ -1,3 +1,4 @@
+import type { Card } from '@engine/types/card';
 import { ChickenFinish } from './ChickenFinish';
 import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
@@ -280,9 +281,23 @@ export class PhysicalTilePool {
   }
 
   private shuffleFrame: ((elapsed: number) => void) | null = null;
+  // 中央井底位于 y = -1.27，在 -1.15 处裁切坠落的牌。
+  private readonly shufflePlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.15)];
+  private readonly clippedMaterials = new Set<THREE.Material>();
   private activePhysicsRunner: ShufflePhysicsRunner | null = null;
 
+  shuffleMaterials(card: Card | null) {
+    const materials = this.factory.getMaterials(card);
+    for (const material of materials) {
+      material.clippingPlanes = this.shufflePlanes;
+      this.clippedMaterials.add(material);
+    }
+    return materials;
+  }
+
   cancelShuffle(): void {
+    for (const material of this.clippedMaterials) material.clippingPlanes = null;
+    this.clippedMaterials.clear();
     this.shuffleFrame = null;
     if (this.activePhysicsRunner) {
       this.activePhysicsRunner.dispose();
@@ -303,18 +318,10 @@ export class PhysicalTilePool {
     const heading = (p: THREE.Vector3) => Math.atan2(p.x, p.z);
     remaining.sort((a, b) => heading(a.root.position) - heading(b.root.position));
 
-    // 剪裁平面设于中央黑井深处 (y = -1.15，高于井底 -1.27)，确保麻将牌完整自然坠入中央罗盘下方阴影后才被裁切，绝不半空突兀消失
-    const clipping = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1.15)];
-    const clippedMaterials = new Set<THREE.Material>();
     const physicsInputs: ShuffleTileInput[] = remaining.map((ent) => {
       const { root, descriptor } = ent;
       const card = descriptor?.card ?? null;
-      const materials = this.factory.getMaterials(card);
-      ent.tileMesh.material = materials;
-      for (const material of materials) {
-        material.clippingPlanes = clipping;
-        clippedMaterials.add(material);
-      }
+      ent.tileMesh.material = this.shuffleMaterials(card);
       return {
         root,
         faceDown: !card || Boolean(descriptor?.faceDown),
@@ -375,12 +382,7 @@ export class PhysicalTilePool {
       }
 
       if (t >= timing.end) {
-        this.shuffleFrame = null;
-        if (this.activePhysicsRunner) {
-          this.activePhysicsRunner.dispose();
-          this.activePhysicsRunner = null;
-        }
-        for (const material of clippedMaterials) material.clippingPlanes = null;
+        this.cancelShuffle();
         this.syncDescriptors(wall, { ...options, hoveredHandIndex: null, touchSelectedHandIndex: null });
         done();
       }

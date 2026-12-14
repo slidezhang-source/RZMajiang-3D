@@ -6,6 +6,7 @@ import type { PlayerId } from '@engine/types/game';
 import { validateExchangeCards } from '@engine/config/exchange';
 import { chooseExchange } from '@engine/agent/exchange';
 import { DEFAULT_AGENT_STRATEGY } from '@engine/agent/types';
+import type { LocalGameStartOptions } from '@rz-client/types/localGame';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 
 import GameStartPanel from '@rz-client/components/GameStartPanel';
@@ -296,7 +297,12 @@ export default function Mahjong3DTable() {
     }
   }, [ting.currentTingHint]);
 
-  const tableInactive = showOnlineLobby || (!isOnline && state.phase === 'idle');
+  const [preparedWorld, setPreparedWorld] = useState<MahjongWorld | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [preloadFailed, setPreloadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [queuedStart, setQueuedStart] = useState<LocalGameStartOptions | null>(null);
+  const tableInactive = !preparedWorld || showOnlineLobby || (!isOnline && state.phase === 'idle');
 
   useEffect(() => {
     if (tableInactive) {
@@ -426,7 +432,38 @@ export default function Mahjong3DTable() {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    let world: MahjongWorld | undefined;
+    const prepare = async () => {
+      try {
+        setProgress(5);
+        world = new MahjongWorld({
+          onHoverCardChange: setHoveredHandCard,
+          onTileTrigger: (meta) => triggerHandlerRef.current(meta),
+          onTileFlightChange: handleTileFlightChange,
+        });
+        await world.preload(setProgress);
+        if (!cancelled) setPreparedWorld(world);
+      } catch (error) {
+        if (cancelled) return;
+        console.error('牌桌初始化失败', error);
+        setPreloadFailed(true);
+      }
+    };
+    // 首屏先绘制菜单，StrictMode 试挂载时也不会重复创建 WebGL 上下文。
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => void prepare());
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      world?.dispose();
+    };
+  }, [attempt, handleTileFlightChange]);
+
+  useLayoutEffect(() => {
     if (tableInactive) {
+      setHoveredHandCard(null);
       setShuffling(false);
       tilesFlyingRef.current = false;
       setTilesFlying(false);
@@ -434,31 +471,22 @@ export default function Mahjong3DTable() {
       setEffectBusy(false);
       pendingActionRef.current = null;
       setPendingAction(null);
-      if (worldRef.current) {
-        worldRef.current.dispose();
-        worldRef.current = null;
-      }
       trackerRef.current.reset();
       return;
     }
 
     const host = canvasHostRef.current;
-    if (!host || worldRef.current) return;
-
-    const world = new MahjongWorld(host, {
-      onHoverCardChange: (card) => setHoveredHandCard(card),
-      onTileTrigger: (meta) => triggerHandlerRef.current(meta),
-      onTileFlightChange: handleTileFlightChange,
-    });
-    world.setCameraMode(cameraMode);
-    world.setTileSize(tileSize);
-    worldRef.current = world;
+    if (!host || !preparedWorld) return;
+    preparedWorld.attach(host);
+    preparedWorld.setCameraMode(cameraMode);
+    preparedWorld.setTileSize(tileSize);
+    worldRef.current = preparedWorld;
 
     return () => {
-      world.dispose();
+      preparedWorld.detach();
       worldRef.current = null;
     };
-  }, [tableInactive]);
+  }, [tableInactive, preparedWorld]);
 
   useEffect(() => {
     worldRef.current?.setCameraMode(cameraMode);
@@ -714,10 +742,62 @@ export default function Mahjong3DTable() {
     world.syncCoinStacks(bySide);
   }, [tableInactive, state.players, state.selfPlayerId, displayedCoins]);
 
+  useEffect(() => {
+    if (!queuedStart) return;
+    if (isOnline || state.phase !== 'idle') {
+      setQueuedStart(null);
+      return;
+    }
+    if (!preparedWorld) return;
+    setQueuedStart(null);
+    initCoinsForNewGame(configuredInitialCoins);
+    void startNewGame(queuedStart);
+  }, [
+    queuedStart,
+    preparedWorld,
+    isOnline,
+    state.phase,
+    initCoinsForNewGame,
+    configuredInitialCoins,
+    startNewGame,
+  ]);
+
+  const preparation = !preparedWorld && (
+    <div className="rz3d-preload" role="status">
+      {preloadFailed ? (
+        <>
+          牌桌加载失败
+          <button
+            type="button"
+            onClick={() => {
+              setProgress(0);
+              setPreloadFailed(false);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            重试
+          </button>
+        </>
+      ) : (
+        <>
+          <span>{queuedStart ? '即将入座' : progress < 15 ? '准备牌面' : '准备牌桌特效'}</span>
+          <progress value={progress} max={100} aria-label="牌桌加载进度" />
+          <span>{progress}%</span>
+          {queuedStart && (
+            <button type="button" onClick={() => setQueuedStart(null)}>
+              取消
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+
   // --- 联机等待大厅（创建 / 加入房间 / 席位准备 / 规则配置） ---
   if (showOnlineLobby) {
     return (
       <div className="rz3d-lobby-backdrop">
+        {preparation}
         {!room && urlRoomCode && (
           <div className="rz3d-lobby-invite-banner" role="status">
             <span>链接邀请房间码：<strong>{urlRoomCode}</strong></span>
@@ -762,21 +842,30 @@ export default function Mahjong3DTable() {
   // --- 开局首页大厅（100% 原生黔中牌室大厅 + 种子 + 规则速查 + 四维规则编辑器 + 初始金币配置） ---
   if (!isOnline && state.phase === 'idle') {
     return (
-      <div style={{ width: '100%', height: '100%', overflow: 'auto' }}>
-        <InitialCoinsPortalField
-          value={configuredInitialCoins}
-          onChange={handleChangeInitialCoins}
-          variant="start"
-        />
-        <GameStartPanel
-          onStart={(options) => {
-            initCoinsForNewGame(configuredInitialCoins);
-            void startNewGame(options);
+      <>
+        <div
+          style={{ width: '100%', height: '100%', overflow: 'auto' }}
+          ref={(node) => {
+            if (node) node.inert = Boolean(queuedStart);
           }}
-          onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
-        />
-      </div>
+        >
+          <InitialCoinsPortalField
+            value={configuredInitialCoins}
+            onChange={handleChangeInitialCoins}
+            variant="start"
+          />
+          <GameStartPanel
+            onStart={setQueuedStart}
+            onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
+          />
+        </div>
+        <div className={queuedStart ? 'rz3d-waiting' : undefined}>{preparation}</div>
+      </>
     );
+  }
+
+  if (!preparedWorld) {
+    return <div className="rz3d-stage rz3d-waiting">{preparation}</div>;
   }
 
   const activeIds = state.players.map((p) => p.id);

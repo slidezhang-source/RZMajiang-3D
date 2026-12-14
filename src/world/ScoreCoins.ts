@@ -432,10 +432,14 @@ function createCoinAssets() {
   };
 }
 
-export function createScoreCoins(effect: GameEffect, seat: (id: number) => number) {
+export function createScoreCoins(
+  effect: GameEffect,
+  seat: (id: number) => number,
+  sharedAssets?: ReturnType<typeof createCoinAssets>,
+) {
   const transfers = scoreTransfers(effect);
   const total = transfers.reduce((n, step) => n + step.amount, 0);
-  const assets = createCoinAssets();
+  const assets = sharedAssets ?? createCoinAssets();
   const coins = new T.InstancedMesh(assets.geometry, assets.materials, total);
   coins.count = 0;
   coins.castShadow = true;
@@ -482,7 +486,7 @@ export function createScoreCoins(effect: GameEffect, seat: (id: number) => numbe
     dispose() {
       coins.removeFromParent();
       coins.dispose();
-      assets.dispose();
+      if (!sharedAssets) assets.dispose();
     },
   };
 }
@@ -493,7 +497,7 @@ export function createScoreCoins(effect: GameEffect, seat: (id: number) => numbe
  */
 export class PlayerCoinStacks {
   readonly group = new T.Group();
-  private readonly assets = createCoinAssets();
+  readonly assets = createCoinAssets();
   private readonly mesh: T.InstancedMesh;
   private readonly dummy = new T.Object3D();
   private readonly maxStacksPerSeat = 12;

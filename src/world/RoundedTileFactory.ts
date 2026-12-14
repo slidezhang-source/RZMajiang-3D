@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { tileFaces, tileImage } from './tileImages';
 import type { Card } from '@engine/types/card';
 
 export const TILE_W = 0.48;
@@ -16,6 +17,7 @@ export class RoundedTileFactory {
   readonly backMaterial: THREE.MeshStandardMaterial;
   readonly blankFrontMaterial: THREE.MeshStandardMaterial;
 
+  private readonly textureJobs: Promise<void>[] = [];
   private readonly frontMatCache = new Map<string, THREE.MeshLambertMaterial>();
   private readonly dimmedFrontMatCache = new Map<string, THREE.MeshLambertMaterial>();
   private readonly materialArrayCache = new Map<string, THREE.Material[]>();
@@ -56,6 +58,26 @@ export class RoundedTileFactory {
     });
   }
 
+  private paintTexture(key: string, tex: THREE.CanvasTexture, draw: (img: HTMLImageElement) => void) {
+    this.textureJobs.push(
+      tileImage(key).then((img) => {
+        if (!img) {
+          console.warn(`麻将贴图 ${key} 加载失败，使用绘制的备用图`);
+          return;
+        }
+        draw(img);
+        tex.needsUpdate = true;
+        this.onTextureReady?.();
+      }),
+    );
+  }
+
+  async preload() {
+    for (const card of tileFaces) this.getMaterials(card);
+    await Promise.all(this.textureJobs);
+    return [this.backMaterial.map!, ...Array.from(this.frontMatCache.values(), (face) => face.map!)];
+  }
+
   private createBackCanvasTexture(): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = 256;
@@ -80,14 +102,10 @@ export class RoundedTileFactory {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
 
-    const img = new Image();
-    img.src = './tiles/mahjong_tiles/back.png';
-    img.onload = () => {
+    this.paintTexture('back', tex, (img) => {
       drawBase();
       ctx.drawImage(img, 14, 16, 228, 320);
-      tex.needsUpdate = true;
-      this.onTextureReady?.();
-    };
+    });
 
     return tex;
   }
@@ -116,7 +134,6 @@ export class RoundedTileFactory {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
 
-    const img = new Image();
     // 在贴图解码前或加载失败时仍能辨认牌值。
     const suit = key.endsWith('wan') ? '萬' : key.endsWith('tong') ? '筒' : '条';
     ctx.textAlign = 'center';
@@ -125,20 +142,10 @@ export class RoundedTileFactory {
     ctx.fillText('一二三四五六七八九'[Number(key[0]) - 1], 128, 145);
     ctx.fillStyle = suit === '萬' ? '#a32122' : '#176039';
     ctx.fillText(suit, 128, 265);
-    img.onload = () => {
+    this.paintTexture(key, tex, (img) => {
       drawIvoryBase();
-      // 留出圆角边距，避免花色图案拉伸到倒角侧面
       ctx.drawImage(img, 24, 26, 208, 288);
-      tex.needsUpdate = true;
-      this.onTextureReady?.();
-    };
-
-    const base = `${import.meta.env.BASE_URL}tiles/mahjong_tiles/${key}`;
-    img.onerror = () => {
-      img.onerror = null;
-      img.src = base + '.svg';
-    };
-    img.src = base + '.png';
+    });
     return tex;
   }
 

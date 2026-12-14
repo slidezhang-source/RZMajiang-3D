@@ -4,11 +4,13 @@ import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { Hu3DMaterials } from './materials';
 import { createFeaturedHu } from './featuredHu';
 import { CinematicStage } from './cinematicStage';
-import { isBigHand, type BigHandCueId } from './bigHandEffects';
+import { titles, isBigHand, type BigHandCueId } from './bigHandEffects';
 import { SPECIAL_HU_META, createSpecialHuEffects, type SpecialHuCueId } from './specialHuEffects';
 import { CHICKEN_META, createChickenEffects, type ChickenCueId } from './chickenEffects';
 
 export type Hu3DCueId = BigHandCueId | SpecialHuCueId | ChickenCueId;
+
+export const huCueIds = Object.keys({ ...titles, ...SPECIAL_HU_META, ...CHICKEN_META }) as Hu3DCueId[];
 
 export function isHu3DCue(id: string): id is Hu3DCueId {
   return isBigHand(id) || id in SPECIAL_HU_META || id in CHICKEN_META;
@@ -26,6 +28,9 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
 
   return {
     group,
+    get stageLit() {
+      return group.visible && stage.group.visible;
+    },
     update(id: string, t: number, actor: number, source: number, winningCard: Card): number {
       const active = isHu3DCue(id);
       group.visible = active;
