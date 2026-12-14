@@ -166,7 +166,7 @@ export function createTablePreview(host: HTMLElement) {
 
   const finish = new ChickenFinish();
   const originalLayer = createOriginalLayer(host);
-  const hu3d = createHu3DEffects(factory);
+  const hu3d = createHu3DEffects(factory, camera);
   scene.add(hu3d.group);
   let coins: ReturnType<typeof createScoreCoins> | undefined,
     coinKey = '';

@@ -1,423 +1,382 @@
 import * as T from 'three';
-import type { Hu3DMaterials } from './materials';
-import { enableShadows, createRippleRings, createSparkleField } from './geoHelpers';
+import { ParametricGeometry } from 'three/examples/jsm/geometries/ParametricGeometry.js';
+import { Carving, finish, group, smooth, type Palette } from './carving';
+import { cloud } from './ornaments';
 
-/** 参数化东方曲檐飞翘屋顶（含举折曲坡、四角翘檐、正脊吻兽） */
-function createCurvedPalaceRoof(w: number, d: number, h: number, roofMat: T.Material, ridgeMat: T.Material) {
-  const group = new T.Group();
-  const segsX = 24;
-  const segsZ = 18;
-  const geo = new T.PlaneGeometry(w, d, segsX, segsZ);
-  geo.rotateX(-Math.PI / 2);
-
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  const hw = w * 0.5;
-  const hd = d * 0.5;
-  const ridgeSpan = Math.max(0, hw - hd * 0.55);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    // 歇山式屋脊距离：中间水平正脊，两侧收坡
-    const dx = Math.max(0, Math.abs(x) - ridgeSpan);
-    const dz = Math.abs(z);
-    const maxDist = Math.max(hd, hw - ridgeSpan);
-    const tSlope = T.MathUtils.clamp(Math.hypot(dx, dz) / maxDist, 0, 1);
-
-    // 东方「举折」下凹曲线 + 檐角上翘飞檐
-    const concave = Math.pow(1 - tSlope, 1.45) * h;
-    const corner = Math.pow((Math.abs(x) / hw) * (Math.abs(z) / hd), 1.6);
-    const eaveLift = corner * h * 0.34;
-    pos.setY(i, concave + eaveLift);
-
-    // 瓦垄 UV：沿横向排筒瓦，纵向顺坡垂落
-    uv.setXY(i, (x / w + 0.5) * 2.2, 1 - tSlope);
-  }
-  uv.needsUpdate = true;
-  geo.computeVertexNormals();
-
-  const roofMesh = new T.Mesh(geo, roofMat);
-  group.add(roofMesh);
-
-  // 金色正脊 + 两端鸱吻脊兽
-  const ridgeLen = Math.max(0.24, ridgeSpan * 2.05);
-  const mainRidge = new T.Mesh(new T.BoxGeometry(ridgeLen, 0.055, 0.06), ridgeMat);
-  mainRidge.position.y = h + 0.02;
-  group.add(mainRidge);
-
-  for (const sx of [-1, 1]) {
-    const chiwen = new T.Mesh(new T.ConeGeometry(0.045, 0.13, 5), ridgeMat);
-    chiwen.position.set(sx * (ridgeLen * 0.5), h + 0.075, 0);
-    chiwen.rotation.z = sx * -0.25;
-    group.add(chiwen);
-  }
-  return group;
+function sunrise(parent: T.Group, p: Palette, x: number, y: number, r: number) {
+  const sun = group(parent, x, y, -1.04);
+  const c = new Carving();
+  c.oval(p.fire, [0, 0, 0], [r, r, 0.13]);
+  for (const rr of [r + 0.082, r + 0.17]) c.ring(p.ivory, rr, 0.013);
+  c.mount(sun);
+  return sun;
 }
 
-/** 精雕汉白玉台基 + 玉阶 + 望柱栏杆 + 重檐宫阙（天胡） */
-export function createPalaceComplex(mats: Hu3DMaterials) {
-  const g = new T.Group();
-
-  const sun = new T.Sprite(
-    new T.SpriteMaterial({
-      map: mats.glowTex,
-      color: 0xffdc84,
-      transparent: true,
-      opacity: 0.96,
-      depthWrite: false,
-    }),
-  );
-  sun.position.set(0, 1.72, -0.98);
-  const sunHalo = new T.Sprite(
-    new T.SpriteMaterial({
-      map: mats.glowTex,
-      color: 0xffe8a6,
-      transparent: true,
-      opacity: 0.65,
-      depthWrite: false,
-    }),
-  );
-  sunHalo.scale.set(3.4, 3.4, 1);
-  sunHalo.position.set(0, 1.72, -1.06);
-
-  const rayMat = new T.MeshBasicMaterial({
-    color: 0xffefc0,
-    transparent: true,
-    opacity: 0.11,
-    side: T.DoubleSide,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-  });
-  const rays = new T.Group();
-  for (let i = 0; i < 4; i++) {
-    const ray = new T.Mesh(new T.PlaneGeometry(0.36, 3.2), rayMat);
-    ray.position.set((i - 1.5) * 0.62, 1.7, -0.68);
-    ray.rotation.z = (i - 1.5) * -0.09;
-    rays.add(ray);
+// A roof course, its raised hip, gold ribs and finials all use the same slope.
+function pavilion(p: Palette) {
+  const hall = new T.Group();
+  const c = new Carving();
+  function roof(u: number, v: number, out: T.Vector3) {
+    const x = 2 * u - 1;
+    const eave = Math.pow(Math.abs(x), 4) * (0.15 + 0.19 * v);
+    out.set(x * (0.64 + 1.12 * v), 0.6 + 0.69 * (1 - v) ** 2 + eave, 0.06 + 0.75 * v);
   }
-
-  // 三层须弥汉白玉台基 + 中央御道阶梯 + 望柱栏杆
-  const base = new T.Group();
-  for (let tier = 0; tier < 3; tier++) {
-    const slab = new T.Mesh(
-      new T.BoxGeometry(2.84 - tier * 0.3, 0.1, 1.38 - tier * 0.14),
-      mats.whiteMarble,
+  c.add(p.deepJade, new ParametricGeometry(roof, 52, 18));
+  for (const v of [0, 0.9, 1]) {
+    c.line(
+      v === 0.9 ? p.gold : p.ivory,
+      Array.from({ length: 25 }, (_, j) => {
+        const point = new T.Vector3();
+        roof(j / 24, v, point);
+        return [point.x, point.y, point.z + 0.026, v === 0.9 ? 0.022 : 0.044];
+      }),
     );
-    slab.position.y = 0.05 + tier * 0.1;
-    base.add(slab);
   }
-  // 踏步阶梯（6 级逐层阶梯）
-  for (let step = 0; step < 6; step++) {
-    const stair = new T.Mesh(
-      new T.BoxGeometry(0.48, 0.055, 0.52 - step * 0.065),
-      mats.whiteMarble,
+  for (let i = 0; i <= 20; i++) {
+    c.line(
+      i % 5 ? p.jade : p.gold,
+      Array.from({ length: 7 }, (_, j) => {
+        const pt = new T.Vector3();
+        roof(i / 20, j / 6, pt);
+        return [pt.x, pt.y, pt.z + 0.017, i % 5 ? 0.017 : 0.031];
+      }),
     );
-    stair.position.set(0, 0.028 + step * 0.052, 0.56 + (5 - step) * 0.025);
-    base.add(stair);
   }
-  // 两侧汉白玉斜坡栏板与望柱柱头
-  for (const sx of [-1, 1]) {
-    for (let i = 0; i < 4; i++) {
-      const x = sx * (0.36 + i * 0.24);
-      const post = new T.Mesh(new T.CylinderGeometry(0.02, 0.022, 0.14, 8), mats.whiteMarble);
-      post.position.set(x, 0.37, 0.52);
-      const cap = new T.Mesh(new T.SphereGeometry(0.026, 8, 8), mats.paleGold);
-      cap.position.set(x, 0.45, 0.52);
-      base.add(post, cap);
-    }
-    const rail = new T.Mesh(new T.BoxGeometry(0.76, 0.06, 0.02), mats.whiteMarble);
-    rail.position.set(sx * 0.72, 0.34, 0.52);
-    base.add(rail);
-  }
-
-  const makeHall = (w: number, h: number, d: number, twoTier: boolean) => {
-    const hall = new T.Group();
-    const body = new T.Mesh(new T.BoxGeometry(w, h, d), mats.palaceWall);
-    body.position.y = h * 0.5;
-    hall.add(body);
-
-    // 檐柱 + 金色柱础
-    for (const x of [-w * 0.44, -w * 0.2, w * 0.2, w * 0.44]) {
-      const plinth = new T.Mesh(new T.CylinderGeometry(0.036, 0.044, 0.04, 10), mats.paleGold);
-      plinth.position.set(x, 0.02, d * 0.5 + 0.025);
-      const col = new T.Mesh(new T.CylinderGeometry(0.028, 0.03, h, 10), mats.lacquerRed);
-      col.position.set(x, h * 0.5, d * 0.5 + 0.025);
-      hall.add(plinth, col);
-    }
-
-    // 檐下金色斗拱横枋
-    const beam = new T.Mesh(new T.BoxGeometry(w * 1.08, 0.055, d * 1.08), mats.gold);
-    beam.position.y = h - 0.02;
-    hall.add(beam);
-
-    const roof1 = createCurvedPalaceRoof(w * 1.32, d * 1.34, h * 0.42, mats.palaceRoof, mats.gold);
-    roof1.position.y = h;
-    hall.add(roof1);
-
-    if (twoTier) {
-      const upperBody = new T.Mesh(new T.BoxGeometry(w * 0.68, h * 0.48, d * 0.72), mats.palaceWall);
-      upperBody.position.y = h + h * 0.36;
-      const upperBeam = new T.Mesh(new T.BoxGeometry(w * 0.74, 0.045, d * 0.78), mats.gold);
-      upperBeam.position.y = h + h * 0.58;
-      const roof2 = createCurvedPalaceRoof(w * 1.02, d * 1.06, h * 0.4, mats.palaceRoof, mats.gold);
-      roof2.position.y = h + h * 0.59;
-      const finial = new T.Mesh(new T.OctahedronGeometry(0.072, 0), mats.paleGold);
-      finial.position.y = h + h * 1.06;
-      hall.add(upperBody, upperBeam, roof2, finial);
-    }
-    return hall;
+  const beam = (m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number) => {
+    c.add(m, new T.BoxGeometry(w, h, d).translate(x, y, z));
   };
-
-  const mainHall = makeHall(1.16, 0.62, 0.72, true);
-  mainHall.position.set(0, 0.3, -0.06);
-  // 门前一对暖光宫灯
-  const lanternMat = new T.MeshBasicMaterial({ color: 0xffb15e });
-  for (const sx of [-1, 1]) {
-    const lantern = new T.Mesh(new T.SphereGeometry(0.042, 10, 8), lanternMat);
-    lantern.scale.set(0.85, 1.3, 0.85);
-    lantern.position.set(sx * 0.24, 0.44, 0.38);
-    mainHall.add(lantern);
-  }
-
-  const wingL = makeHall(0.62, 0.42, 0.56, false);
-  wingL.position.set(-0.96, 0.3, 0.08);
-  const wingR = makeHall(0.62, 0.42, 0.56, false);
-  wingR.position.set(0.96, 0.3, 0.08);
-
-  const cloudMat = new T.MeshStandardMaterial({
-    color: 0xfaecc8,
-    emissive: 0x453515,
-    roughness: 0.58,
-    transparent: true,
-    opacity: 0.9,
-  });
-  const clouds = Array.from({ length: 6 }, () => {
-    const c = new T.Group();
-    for (const [x, y, r] of [
-      [-0.22, 0, 0.14],
-      [-0.04, 0.07, 0.19],
-      [0.14, 0.03, 0.16],
-      [0.28, -0.02, 0.12],
-    ]) {
-      const puff = new T.Mesh(new T.SphereGeometry(r, 14, 10), cloudMat);
-      puff.scale.set(1.3, 0.68, 0.85);
-      puff.position.set(x, y, 0);
-      c.add(puff);
+  beam(p.ink, 0, 0.16, 0, 2.26, 0.92, 0.6);
+  beam(p.red, 0, 0.53, 0.47, 2.88, 0.16, 0.31);
+  beam(p.gold, 0, 0.41, 0.59, 2.54, 0.053, 0.16);
+  beam(p.bronze, 0, -0.37, 0.19, 2.92, 0.17, 0.99);
+  beam(p.ivory, 0, -0.45, 0.23, 3, 0.06, 0.99);
+  for (const s of [-1, 1]) {
+    c.line(p.gold, [
+      [s * 1.31, 0.66, 0.79, 0.031],
+      [s * 1.77, 0.94, 0.79, 0.056],
+      [s * 1.88, 1.19, 0.7, 0],
+    ]);
+    c.line(p.gold, [
+      [s * 0.44, 1.34, 0.1, 0.029],
+      [s * 0.72, 1.49, 0.1, 0.065],
+      [s * 0.81, 1.68, 0.1, 0],
+    ]);
+    for (const x of [0.32, 0.82, 1.13]) {
+      beam(p.red, s * x, 0.08, 0.51, 0.112, 0.81, 0.19);
+      for (const y of [-0.28, 0.36]) beam(p.gold, s * x, y, 0.51, 0.16, 0.069, 0.22);
     }
-    g.add(c);
-    return c;
-  });
-
-  const sparks = createSparkleField(mats.starTex, 0xffeeb5, 24, 0.13);
-  g.add(sun, sunHalo, rays, base, mainHall, wingL, wingR, sparks.group);
-  enableShadows(g);
-  sun.castShadow = sunHalo.castShadow = false;
-  rays.traverse((c) => {
-    c.castShadow = c.receiveShadow = false;
-  });
-
-  return { group: g, sun, sunHalo, rays, base, mainHall, wingL, wingR, clouds, sparks };
+    for (const x of [0.055, 0.18, 0.443, 0.563, 0.683, 0.974]) {
+      beam(p.fire, x * s, 0.05, 0.355, 0.085, 0.53, 0.065);
+    }
+    c.oval(p.ruby, [s * 1.37, 0.37, 0.67], [0.105, 0.134, 0.1]);
+    c.line(p.gold, [
+      [s * 1.37, 0.32, 0.67, 0.024],
+      [s * 1.37, 0.04, 0.67, 0.015],
+    ]);
+  }
+  beam(p.bronze, 0, 0.09, 0.41, 2.18, 0.046, 0.028);
+  for (let i = -6; i <= 6; i++) {
+    beam(p.ivory, i * 0.222, -0.245, 0.7, 0.035, 0.255, 0.032);
+  }
+  beam(p.gold, 0, -0.16, 0.7, 2.7, 0.034, 0.034);
+  c.mount(hall);
+  return hall;
 }
 
-/** 连续有机多峰青绿山峦曲面（取代单调圆锥，高度随峰脊连续起伏） */
-function createOrganicMountainMesh(
-  width: number,
-  depth: number,
-  peaks: Array<{ x: number; z: number; h: number; rx: number; rz: number }>,
-  mat: T.Material,
-) {
-  const geo = new T.PlaneGeometry(width, depth, 56, 28);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-
-  let maxH = 0.01;
-  const heights = new Float32Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    let h = 0;
-    for (const pk of peaks) {
-      const dx = (x - pk.x) / pk.rx;
-      const dz = (z - pk.z) / pk.rz;
-      const d2 = dx * dx + dz * dz;
-      // 柔和锐峰轮廓 + 微妙山体皴折
-      const ridge = Math.exp(-d2 * 1.45) * pk.h;
-      const crag = Math.sin(x * 8 + z * 6) * 0.03 * Math.exp(-d2);
-      h = Math.max(h, ridge + crag);
-    }
-    // 边缘自然衰减回 0，无悬崖穿帮
-    const edgeX = 1 - Math.pow(Math.abs(x) / (width * 0.5), 4);
-    const edgeZ = 1 - Math.pow(Math.abs(z) / (depth * 0.5), 4);
-    const mask = Math.max(0, edgeX * edgeZ);
-    h *= mask;
-    heights[i] = h;
-    if (h > maxH) maxH = h;
+export function palace(root: T.Group, p: Palette) {
+  const sun = sunrise(root, p, 0, 1.24, 1.45);
+  const temple = group(root, 0, -0.19);
+  const main = pavilion(p);
+  const towers = [
+    [-1.93, -0.85, -0.46, 0.58],
+    [1.93, -0.85, -0.46, 0.58],
+    [0, -0.69, 0.04, 1.08],
+    [0, 0.47, 0.15, 0.87],
+  ].map(([x, y, z, k]) => {
+    const node = main.clone();
+    node.position.set(x, y, z);
+    temple.add(node);
+    return { node, k, y };
+  });
+  const c = new Carving();
+  const stairs = group(temple, 0, -1.23, 0.74);
+  for (let i = 0; i < 8; i++) {
+    c.add(
+      i % 2 ? p.ivory : p.gold,
+      new T.BoxGeometry(0.66 + i * 0.103, 0.084, 0.11).translate(0, -i * 0.075, i * 0.068),
+    );
   }
-
-  for (let i = 0; i < pos.count; i++) {
-    const h = heights[i];
-    pos.setY(i, h);
-    // 让 UV 纵向映射海拔高度：底=石青(v=0) -> 峰顶=赭金(v=1)
-    uv.setXY(i, (pos.getX(i) / width + 0.5) * 1.5, T.MathUtils.clamp(h / maxH, 0.02, 0.98));
-  }
-  uv.needsUpdate = true;
-  geo.computeVertexNormals();
-  return new T.Mesh(geo, mat);
-}
-
-/** 东方苍松（曲干 + 层叠针叶伞冠） */
-function createPineTree(trunkMat: T.Material, foliageMat: T.Material, scale = 1) {
-  const tree = new T.Group();
-  const trunkCurve = new T.CatmullRomCurve3([
-    new T.Vector3(0, 0, 0),
-    new T.Vector3(0.02, 0.09, 0.01),
-    new T.Vector3(-0.015, 0.18, -0.01),
+  for (const s of [-1, 1])
+    c.line(p.ivory, [
+      [s * 0.39, 0.06, 0, 0.064],
+      [s * 0.84, -0.54, 0.53, 0.093],
+    ]);
+  c.mount(stairs);
+  const spire = group(temple, 0, 1.62, 0.28);
+  c.line(p.gold, [
+    [0, 0, 0, 0.122],
+    [0, 0.4, 0, 0.074],
+    [0, 0.91, 0, 0],
   ]);
-  const trunk = new T.Mesh(new T.TubeGeometry(trunkCurve, 8, 0.014, 6, false), trunkMat);
-  tree.add(trunk);
-  for (const [x, y, z, rx, ry] of [
-    [0, 0.19, 0, 0.11, 0.04],
-    [-0.06, 0.15, 0.03, 0.08, 0.03],
-    [0.06, 0.14, -0.02, 0.075, 0.03],
-  ]) {
-    const crown = new T.Mesh(new T.SphereGeometry(rx, 10, 8), foliageMat);
-    crown.scale.set(1, ry / rx, 0.85);
-    crown.position.set(x, y, z);
-    tree.add(crown);
-  }
-  tree.scale.setScalar(scale);
-  return tree;
+  c.oval(p.fire, [0, 0.45, 0], [0.161, 0.161, 0.14]);
+  c.mount(spire);
+  const clouds = [
+    cloud(root, p, -1.68, -1.59, 1.1, 1.09),
+    cloud(root, p, 1.57, -1.74, 1.2, -1.24),
+    cloud(root, p, 0, -2.17, 1.18, 0.97),
+    cloud(root, p, -1.61, 1.27, -0.61, -0.73),
+    cloud(root, p, 1.99, 0.83, -0.53, 0.78),
+  ];
+  const doors = group(temple, 0, -0.63, 0.49);
+  c.oval(p.fire, [0, 0, 0], [0.34, 0.38, 0.01]);
+  c.mount(doors);
+  return {
+    center: doors,
+    update(t: number) {
+      const rise = smooth(t, 0.055, 0.4);
+      sun.position.y = -0.85 + 2.09 * smooth(t, 0, 0.46);
+      sun.scale.setScalar(0.47 + 0.53 * rise);
+      temple.position.y = -0.19 + 0.068 * Math.sin(t * 11);
+      temple.rotation.y = Math.sin(t * 7) * 0.11;
+      towers.forEach(({ node, k, y }, i) => {
+        const start = i < 2 ? 0.16 : i === 2 ? 0.05 : 0.14;
+        const on = smooth(t, start, start + 0.265);
+        node.position.y = y - 1.06 * (1 - on);
+        node.scale.set(k * on, k * on, k);
+      });
+      stairs.scale.setScalar(rise);
+      spire.scale.setScalar(smooth(t, 0.33, 0.53));
+      doors.scale.setScalar(0.64 * smooth(t, 0.34, 0.54));
+      clouds.forEach(
+        (w, i) =>
+          (w.position.x =
+            [-1.68, 1.57, 0, -1.61, 1.99][i] +
+            0.24 * Math.sin(t * 8 + i) +
+            Math.sign(w.scale.x) * (1 - rise) * 1.73),
+      );
+    },
+  };
 }
 
-/** 精雕千里江山青绿山水沙盘（地胡） */
-export function createLandscapeDiorama(mats: Hu3DMaterials) {
-  const g = new T.Group();
-
-  const sun = new T.Sprite(
-    new T.SpriteMaterial({
-      map: mats.glowTex,
-      color: 0xffdf96,
-      transparent: true,
-      opacity: 0.82,
-      depthWrite: false,
+function peaks(parent: T.Group, layer: number, p: Palette) {
+  const bank = group(parent, 0, -1.34 - layer * 0.21, -0.68 + layer * 0.42);
+  const rock = finish(
+    [0x15454b, 0x02303f, 0x001b2c][layer],
+    [0x88edce, 0x1dbfa3, 0x058c83][layer],
+    0xbeffda,
+    0.26,
+    `
+    float t=vUv.y;
+    float x=vUv.x;
+    float ridge = .44+.17*sin(31.*x+2.*t)+.085*sin(61.*x-t)+.035*sin(206.*x+sin(t*7.));
+    float lit = smoothstep(.18,.95,t)*(.55+.56*ridge);
+    c = mix(dark,body,lit)*.86 + c*.14;
+    c += light*.14*pow(t,6.);
+    c += vec3(.074,.18,.14)*exp(-t*6.);
+    c *= .968+.032*fract(sin(dot(vUv,vec2(1354.7,728.9)))*1423.3);
+  `,
+  );
+  function slope(u: number, v: number, out: T.Vector3) {
+    const x = (u - 0.5) * 6.62;
+    const h = [3.97, 3.5, 2.85][layer];
+    const ridge = [-1.02, 1.49, -1.91][layer];
+    const major = Math.exp(-((x - ridge) ** 2) * 1.15);
+    const minor = Math.exp(-((x + ridge * 1.24) ** 2) * 1.25);
+    const k = x * 3.7 + layer * 9;
+    const wave =
+      0.22 * Math.cos(k) +
+      0.14 * Math.cos(2.46 * k) +
+      0.072 * Math.sin(4.3 * k) +
+      0.052 * Math.sin(10 * k);
+    const width = Math.max(0, 1 - (x / 3.31) ** 6);
+    const peak = (h * (0.21 + 0.67 * major + 0.43 * minor) + wave) * width;
+    const ribs =
+      0.094 * Math.sin(k * 1.9 + v) + 0.018 * Math.cos(k * 5.1 - v) + 0.008 * Math.cos(k * 12);
+    out.set(
+      x + (0.086 * Math.sin(4 * v + k * 0.55) + 0.14 * Math.sin(k)) * (1 - v),
+      peak * v,
+      (ribs + 0.55 * (1 - v)) * width,
+    );
+  }
+  const c = new Carving();
+  c.add(rock, new ParametricGeometry(slope, 256, 24));
+  c.line(
+    layer === 0 ? p.ivory : p.gold,
+    Array.from({ length: 193 }, (_, i) => {
+      const v = new T.Vector3();
+      slope(i / 192, 1, v);
+      return [v.x, v.y, v.z + 0.014, 0.012];
     }),
   );
-  sun.scale.set(1.5, 1.5, 1);
-  sun.position.set(0.56, 1.48, -0.76);
+  c.mount(bank);
+  return bank;
+}
 
-  // 浮空青玉岩座（斜边石青台座，顶面位于 y=0.01，确保海浪波谷不穿透）
-  const islandBase = new T.Mesh(
-    new T.CylinderGeometry(1.26, 1.02, 0.14, 40),
-    mats.mountainDark,
+export function landscape(root: T.Group, p: Palette) {
+  const sun = sunrise(root, p, 0.86, 1.53, 0.76);
+  const ridges = [0, 1, 2].map((i) => peaks(root, i, p));
+  const clouds = [
+    cloud(root, p, -1.55, 0.96, 0.32, 0.84),
+    cloud(root, p, 1.57, -0.39, 0.74, -0.95),
+    cloud(root, p, -0.48, -0.79, 0.78, 0.78),
+    cloud(root, p, 1.93, 1.37, -0.52, 0.59),
+  ];
+  const c = new Carving();
+  const lake = group(root, 0, -1.73, 0.91);
+  const water = finish(
+    0x001a2b,
+    0x089e95,
+    0x94efd9,
+    0.4,
+    `
+    float x=vUv.x;
+    float y=vUv.y;
+    float wave = .5+.5*cos(y*95.+sin(19.*x)*1.5);
+    float refl = exp(-abs(x-.65+.035*sin(57.*y))*21.);
+    c=mix(dark,body,.12+.58*y+.12*wave);
+    c+=vec3(.96,.61,.178)*refl*wave*wave;
+    c+=vec3(.21,.46,.42)*pow(y,14.);
+  `,
   );
-  islandBase.position.set(0, -0.06, 0.04);
-  const rimRing = new T.Mesh(new T.TorusGeometry(1.26, 0.014, 8, 56), mats.gold);
-  rimRing.rotation.x = Math.PI / 2;
-  rimRing.position.set(0, 0.01, 0.04);
-
-  const farRange = new T.Group();
-  const farMesh = createOrganicMountainMesh(
-    2.25,
-    1.1,
-    [
-      { x: -0.72, z: 0.04, h: 0.92, rx: 0.34, rz: 0.28 },
-      { x: -0.26, z: -0.08, h: 1.32, rx: 0.4, rz: 0.34 },
-      { x: 0.25, z: -0.02, h: 1.08, rx: 0.36, rz: 0.3 },
-      { x: 0.72, z: 0.06, h: 0.88, rx: 0.32, rz: 0.26 },
-    ],
-    mats.mountainGreen,
+  c.add(
+    water,
+    new ParametricGeometry(
+      (u, v, pt) => {
+        const width = 3.1 * Math.sqrt(Math.sin(Math.PI * Math.pow(v, 0.78)));
+        pt.set((2 * u - 1) * width, v * 1.31 - 0.66, 0.03 * v);
+      },
+      64,
+      48,
+    ),
   );
-  farMesh.position.set(0, 0.01, -0.42);
-  farRange.add(farMesh);
-
-  // 点缀苍松
-  for (const [px, py, pz, sc] of [
-    [-0.68, 0.72, -0.36, 1.0],
-    [-0.22, 1.08, -0.46, 1.15],
-    [0.28, 0.86, -0.4, 0.95],
-  ]) {
-    const tree = createPineTree(mats.earthCopper, mats.leafGreen, sc);
-    tree.position.set(px, py, pz);
-    farRange.add(tree);
+  for (let i = 0; i < 38; i++) {
+    const x = 2.56 * Math.sin(i * 8.74) * Math.sin((Math.PI * i) / 38);
+    const y = 0.58 - i * 0.031;
+    const w = 0.13 + 0.32 * (0.5 + 0.5 * Math.cos(i * 5));
+    c.line(i % 3 ? p.celadon : p.gold, [
+      [x - w, y, 0.09, 0],
+      [x, y, 0.09, 0.013],
+      [x + w, y, 0.09, 0],
+    ]);
   }
-
-  const nearRange = new T.Group();
-  const nearMesh = createOrganicMountainMesh(
-    2.06,
-    0.66,
-    [
-      { x: -0.6, z: 0.0, h: 0.68, rx: 0.32, rz: 0.22 },
-      { x: 0.0, z: -0.05, h: 0.78, rx: 0.34, rz: 0.22 },
-      { x: 0.56, z: 0.02, h: 0.66, rx: 0.3, rz: 0.21 },
-    ],
-    mats.mountainDark,
-  );
-  nearMesh.position.set(0, 0.01, -0.14);
-  nearRange.add(nearMesh);
-  for (const [px, py, pz, sc] of [
-    [-0.58, 0.5, -0.1, 0.85],
-    [0.54, 0.48, -0.08, 0.85],
-  ]) {
-    const tree = createPineTree(mats.earthCopper, mats.leafGreen, sc);
-    tree.position.set(px, py, pz);
-    nearRange.add(tree);
-  }
-
-  // 三条曲折蜿蜒的金色水脉穿过山谷汇入海面
-  const riverMat = new T.MeshBasicMaterial({ color: 0xffe49c, transparent: true, opacity: 0.86 });
-  const rivers = [
-    [
-      new T.Vector3(-0.5, 0.36, -0.3),
-      new T.Vector3(-0.26, 0.19, -0.08),
-      new T.Vector3(-0.36, 0.11, 0.12),
-      new T.Vector3(-0.14, 0.085, 0.34),
-    ],
-    [
-      new T.Vector3(0.02, 0.44, -0.38),
-      new T.Vector3(0.16, 0.2, -0.14),
-      new T.Vector3(-0.04, 0.11, 0.12),
-      new T.Vector3(0.0, 0.085, 0.36),
-    ],
-    [
-      new T.Vector3(0.5, 0.34, -0.28),
-      new T.Vector3(0.28, 0.17, -0.06),
-      new T.Vector3(0.36, 0.11, 0.14),
-      new T.Vector3(0.14, 0.085, 0.34),
-    ],
-  ].map((pts) => {
-    const curve = new T.CatmullRomCurve3(pts);
-    const mesh = new T.Mesh(new T.TubeGeometry(curve, 32, 0.018, 8, false), riverMat);
-    g.add(mesh);
-    return mesh;
-  });
-
-  // 扇形波浪大海曲面（抬升至 y=0.095，波谷完全高于台座顶面）
-  const seaGeo = new T.PlaneGeometry(2.15, 0.86, 36, 16);
-  seaGeo.rotateX(-Math.PI / 2);
-  const sPos = seaGeo.attributes.position;
-  for (let i = 0; i < sPos.count; i++) {
-    const sx = sPos.getX(i);
-    const sz = sPos.getZ(i);
-    const r = Math.hypot(sx, sz + 0.52);
-    if (r > 1.2) {
-      const k = 1.2 / r;
-      sPos.setX(i, sx * k);
-      sPos.setZ(i, (sz + 0.52) * k - 0.52);
+  c.mount(lake);
+  // A dark shore and wind-bent pines frame the boat in the foreground.
+  for (const side of [-1, 1]) {
+    const shore = group(lake, side * 2.13, 0.18, 0.16);
+    shore.scale.set(side, side < 0 ? 1 : 0.74, 1);
+    c.line(p.deepJade, [
+      [-1.04, -0.18, 0, 0],
+      [-0.49, -0.046, 0, 0.112],
+      [0.03, 0.024, 0, 0.19],
+      [0.44, -0.03, 0, 0.16],
+      [0.86, -0.19, 0, 0],
+    ]);
+    c.line(p.gold, [
+      [-0.96, -0.187, 0.18, 0],
+      [0.09, -0.151, 0.19, 0.021],
+      [0.86, -0.19, 0.16, 0],
+    ]);
+    c.line(p.ink, [
+      [0.28, 0.08, 0, 0.087],
+      [0.11, 0.47, 0, 0.068],
+      [0.21, 0.87, 0, 0.056],
+      [-0.035, 1.15, 0, 0.035],
+      [-0.047, 1.4, 0, 0],
+    ]);
+    for (const [x, y, w] of [
+      [-0.37, 0.67, 0.44],
+      [0.58, 0.92, 0.41],
+      [-0.28, 1.04, 0.37],
+      [0.086, 1.39, 0.43],
+    ]) {
+      c.line(p.ink, [
+        [0.16, y - 0.34, 0, 0.032],
+        [x, y, 0, 0.023],
+      ]);
+      for (let j = 0; j < 5; j++) {
+        c.oval(
+          j % 2 ? p.deepJade : p.ink,
+          [x + (j - 2) * w * 0.34, y + 0.09 * Math.sin(j * 2), 0.05 + j * 0.018],
+          [w * 0.54, 0.084, 0.084],
+          0.05,
+        );
+      }
+      c.line(p.gold, [
+        [x - w, y + 0.08, 0.14, 0],
+        [x - 0.03, y + 0.15, 0.16, 0.015],
+        [x + w, y + 0.075, 0.14, 0],
+      ]);
     }
+    c.mount(shore);
   }
-  const sea = new T.Mesh(seaGeo, mats.seaSurface);
-  sea.position.set(0, 0.095, 0.54);
-  const seaBasePos = Float32Array.from(seaGeo.attributes.position.array);
-
-  const ripples = createRippleRings(0x98efde, 3);
-  ripples.group.position.set(0, 0.125, 0.56);
-  const sparks = createSparkleField(mats.starTex, 0xbaf8df, 20, 0.13);
-
-  g.add(sun, islandBase, rimRing, farRange, nearRange, sea, ripples.group, sparks.group);
-  enableShadows(g);
-  sun.castShadow = false;
-
-  return { group: g, sun, islandBase, rimRing, farRange, nearRange, rivers, sea, seaGeo, seaBasePos, ripples, sparks };
+  const boat = group(root, 0, -1.64, 1.23);
+  c.line(p.bronze, [
+    [-0.87, 0.15, 0, 0],
+    [-0.52, -0.065, 0, 0.07],
+    [0.43, -0.062, 0, 0.08],
+    [0.85, 0.11, 0, 0],
+  ]);
+  c.line(p.gold, [
+    [-0.86, 0.15, 0.03, 0],
+    [-0.47, 0.02, 0.03, 0.028],
+    [0.53, 0.02, 0.03, 0.028],
+    [0.87, 0.12, 0.03, 0],
+  ]);
+  c.line(p.gold, [
+    [0.14, -0.05, 0, 0.027],
+    [0.14, 1.28, 0, 0.019],
+  ]);
+  c.line(
+    p.ivory,
+    [
+      [-0.17, 0.12, 0, 0.273],
+      [-0.21, 0.39, 0, 0.315],
+      [-0.12, 0.85, 0, 0.227],
+      [0.09, 1.28, 0, 0],
+    ],
+    0.15,
+  );
+  c.line(
+    p.gold,
+    [
+      [0.36, 0.12, 0, 0.177],
+      [0.36, 0.37, 0, 0.18],
+      [0.22, 1, 0, 0],
+    ],
+    0.21,
+  );
+  c.mount(boat);
+  const flock = group(root, 0, 1.54, 0.55);
+  for (let i = 0; i < 5; i++) {
+    const x = i * 0.33,
+      y = 0.24 * Math.sin(i * 1.23);
+    for (const s of [-1, 1])
+      c.line(p.ink, [
+        [x, y, 0, 0.024],
+        [x + s * 0.092, y + 0.114, 0, 0.025],
+        [x + s * 0.19, y + 0.102, 0, 0],
+      ]);
+  }
+  c.mount(flock);
+  return {
+    update(t: number) {
+      const rise = smooth(t, 0.02, 0.41);
+      sun.position.y = -1.29 + 2.82 * rise;
+      lake.scale.setScalar(rise);
+      ridges.forEach((ridge, i) => {
+        ridge.scale.y = smooth(t, 0.04 + 0.07 * i, 0.36 + 0.07 * i);
+        ridge.position.x = 0.106 * (i + 1) * Math.sin(t * 5 + i);
+      });
+      clouds.forEach(
+        (w, i) => (w.position.x = [-1.55, 1.57, -0.48, 1.93][i] + 0.38 * Math.sin(t * 7 + i)),
+      );
+      boat.scale.setScalar(0.85 * smooth(t, 0.26, 0.5));
+      boat.position.x = 1.44 - t * 2.68;
+      boat.position.y = -1.64 + 0.028 * Math.sin(t * 19);
+      boat.rotation.z = 0.061 * Math.sin(17 * t);
+      flock.position.x = -2.24 + t * 3.32;
+      flock.position.y = 1.75 + 0.165 * Math.sin(t * 10);
+      flock.scale.setScalar(smooth(t, 0.21, 0.41));
+    },
+  };
 }

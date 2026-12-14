@@ -63,7 +63,8 @@ function select(id: string) {
   restart();
 }
 picker.onchange = () => select(picker.value);
-select('peng');
+const initialCue = new URLSearchParams(location.search).get('effect');
+select(initialCue && buttons.has(initialCue) ? initialCue : 'peng');
 byId<HTMLSelectElement>('camera').onchange = (e) => scene.setView((e.target as HTMLSelectElement).value);
 byId<HTMLSelectElement>('speed').onchange = (e) =>
   (rate = Number((e.target as HTMLSelectElement).value));
