@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import type { PlayerId } from '@engine/types/game';
-import { totalScores, type LocalScoreLedger } from '@rz-client/state/localScoreLedger';
+import { useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export const DEFAULT_ROUND_LIMIT = 8;
 export const ROUND_LIMIT_PRESETS = [8, 16, 24, 32] as const;
@@ -65,166 +64,102 @@ export function OnlineRoundLimitField({
   );
 }
 
-export function OnlineSeriesSummaryModal({
-  roomCode,
+/**
+ * 复用现有 ScoreLedgerModal（总得分面板），当联机达到设定对局次数时，
+ * 通过 Portal 在弹窗底部注入本场完成提示与「继续游戏（重选局数）/ 结束对局」操作区。
+ */
+export function OnlineSeriesActionsPortal({
   roundsPlayed,
   roundLimit,
-  activeIds,
-  names,
-  selfPlayerId,
   isHost,
-  ledger,
-  seatCoins,
-  initialCoins,
   onContinue,
   onEnd,
-  onViewTable,
   onLeaveRoom,
 }: {
-  roomCode: string;
   roundsPlayed: number;
   roundLimit: number;
-  activeIds: readonly PlayerId[];
-  names: Record<PlayerId, string>;
-  selfPlayerId: PlayerId;
   isHost: boolean;
-  ledger: LocalScoreLedger;
-  seatCoins: Record<PlayerId, number>;
-  initialCoins: number;
   onContinue: (nextRoundLimit: number) => void;
   onEnd: () => void;
-  onViewTable: () => void;
   onLeaveRoom: () => void;
 }) {
+  const [slot] = useState(() => document.createElement('div'));
   const [pickingNextLimit, setPickingNextLimit] = useState(false);
   const [nextRoundLimit, setNextRoundLimit] = useState(() =>
     normalizeRoundLimit(roundLimit, DEFAULT_ROUND_LIMIT),
   );
 
-  const ledgerTotals = totalScores(ledger);
-  const ranking = [...activeIds].sort((a, b) => {
-    const diffCoins = (seatCoins[b] ?? initialCoins) - (seatCoins[a] ?? initialCoins);
-    if (diffCoins !== 0) return diffCoins;
-    return (ledgerTotals[b] ?? 0) - (ledgerTotals[a] ?? 0);
-  });
+  useLayoutEffect(() => {
+    const dialog = document.querySelector('section[aria-labelledby="score-ledger-title"]');
+    if (dialog) {
+      dialog.append(slot);
+    }
+    return () => slot.remove();
+  }, [slot]);
 
-  return (
-    <div
-      className="rz3d-series-overlay"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onViewTable();
-      }}
-    >
-      <section
-        className="rz3d-series-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="rz3d-series-summary-title"
-      >
-        <header className="rz3d-series-head">
-          <div>
-            <h2 id="rz3d-series-summary-title">本场得分汇总</h2>
-            <p>
-              已完成 {roundsPlayed} / {roundLimit} 局 · 房号 {roomCode}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="rz3d-series-close"
-            onClick={onViewTable}
-            aria-label="查看牌桌"
-          >
-            ×
-          </button>
-        </header>
+  return createPortal(
+    <div className="rz3d-ledger-series-footer" role="region" aria-label="本场对局已结束操作">
+      <div className="rz3d-ledger-series-banner">
+        <span>
+          本场已完成 <strong>{roundsPlayed} / {roundLimit}</strong> 局
+        </span>
+      </div>
 
-        <div className="rz3d-series-ranking" aria-label="本场得分排行榜">
-          {ranking.map((playerId, index) => {
-            const coins = seatCoins[playerId] ?? initialCoins;
-            const net = ledgerTotals[playerId] ?? coins - initialCoins;
-            return (
-              <article
-                key={playerId}
-                className={`rz3d-series-row ${playerId === selfPlayerId ? 'is-self' : ''}`}
-              >
-                <span className="rz3d-series-rank">第 {index + 1} 名</span>
-                <strong className="rz3d-series-name">
-                  {names[playerId]}
-                  {playerId === selfPlayerId ? '（你）' : ''}
-                </strong>
-                <span className={`rz3d-series-net ${net >= 0 ? 'is-pos' : 'is-neg'}`}>
-                  {net > 0 ? `+${net}` : net}
-                </span>
-                <span className="rz3d-seat-coins" aria-label={`金币 ${coins}`}>
-                  <span className="rz3d-coin-icon" aria-hidden="true" />
-                  <b>{coins}</b>
-                </span>
-              </article>
-            );
-          })}
-        </div>
+      {isHost && pickingNextLimit && (
+        <OnlineRoundLimitField
+          value={nextRoundLimit}
+          onChange={setNextRoundLimit}
+          title="选择新一轮对局次数"
+          variant="modal"
+        />
+      )}
 
-        {isHost && pickingNextLimit && (
-          <div className="rz3d-series-next-picker">
-            <OnlineRoundLimitField
-              value={nextRoundLimit}
-              onChange={setNextRoundLimit}
-              title="选择新一轮对局次数"
-              variant="modal"
-            />
-          </div>
-        )}
-
-        <footer className="rz3d-series-actions">
-          <button type="button" className="rz3d-btn" onClick={onViewTable}>
-            查看牌桌
-          </button>
-
-          {isHost ? (
-            pickingNextLimit ? (
-              <>
-                <button
-                  type="button"
-                  className="rz3d-btn"
-                  onClick={() => setPickingNextLimit(false)}
-                >
-                  返回
-                </button>
-                <button
-                  type="button"
-                  className="rz3d-btn rz3d-btn-gold"
-                  onClick={() => onContinue(nextRoundLimit)}
-                >
-                  确认继续（{nextRoundLimit}局）
-                </button>
-              </>
-            ) : (
-              <>
-                <button type="button" className="rz3d-btn rz3d-btn-danger" onClick={onEnd}>
-                  结束对局
-                </button>
-                <button
-                  type="button"
-                  className="rz3d-btn rz3d-btn-gold"
-                  onClick={() => {
-                    setNextRoundLimit(normalizeRoundLimit(roundLimit, DEFAULT_ROUND_LIMIT));
-                    setPickingNextLimit(true);
-                  }}
-                >
-                  继续游戏
-                </button>
-              </>
-            )
-          ) : (
+      <div className="rz3d-series-actions">
+        {isHost ? (
+          pickingNextLimit ? (
             <>
-              <span className="rz3d-series-wait-note">等待房主选择继续游戏或结束对局…</span>
-              <button type="button" className="rz3d-btn" onClick={onLeaveRoom}>
-                退出房间
+              <button
+                type="button"
+                className="rz3d-btn"
+                onClick={() => setPickingNextLimit(false)}
+              >
+                返回
+              </button>
+              <button
+                type="button"
+                className="rz3d-btn rz3d-btn-gold"
+                onClick={() => onContinue(nextRoundLimit)}
+              >
+                确认继续（{nextRoundLimit}局）
               </button>
             </>
-          )}
-        </footer>
-      </section>
-    </div>
+          ) : (
+            <>
+              <button type="button" className="rz3d-btn rz3d-btn-danger" onClick={onEnd}>
+                结束对局
+              </button>
+              <button
+                type="button"
+                className="rz3d-btn rz3d-btn-gold"
+                onClick={() => {
+                  setNextRoundLimit(normalizeRoundLimit(roundLimit, DEFAULT_ROUND_LIMIT));
+                  setPickingNextLimit(true);
+                }}
+              >
+                继续游戏
+              </button>
+            </>
+          )
+        ) : (
+          <>
+            <span className="rz3d-series-wait-note">等待房主选择继续游戏或结束对局…</span>
+            <button type="button" className="rz3d-btn" onClick={onLeaveRoom}>
+              退出房间
+            </button>
+          </>
+        )}
+      </div>
+    </div>,
+    slot,
   );
 }

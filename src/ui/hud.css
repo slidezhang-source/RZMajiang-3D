@@ -1025,118 +1025,28 @@
   transform: translate(-50%, 50%);
 }
 
-/* 联机对局次数达限得分汇总面板 */
+/* 复用现有 ScoreLedgerModal（总得分面板）底部的联机满局操作区 */
 .rz3d-coin-config.is-modal-limit {
   margin-top: 0;
-  border-color: rgba(214, 186, 126, 0.35);
-  background: rgba(16, 45, 42, 0.72);
-  color: #f4eddb;
-}
-.rz3d-coin-config.is-modal-limit .rz3d-coin-config-controls input {
-  background: rgba(11, 34, 30, 0.85);
-  border-color: rgba(214, 186, 126, 0.38);
-  color: #fff3d6;
+  border-color: rgba(132, 118, 82, 0.35);
+  background: rgba(16, 45, 42, 0.08);
+  color: inherit;
 }
 
-.rz3d-series-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 55;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(5, 16, 14, 0.72);
-  backdrop-filter: blur(6px);
-}
-
-.rz3d-series-modal {
-  width: min(520px, 100%);
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
+.rz3d-ledger-series-footer {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px;
-  box-sizing: border-box;
-  border-radius: 16px;
-  background: linear-gradient(160deg, #123630, #0b221e);
-  border: 1px solid rgba(214, 186, 126, 0.48);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.62);
-  color: #f4eddb;
-}
-
-.rz3d-series-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   gap: 12px;
-}
-.rz3d-series-head h2 {
-  margin: 0;
-  font-size: 20px;
-  color: #f7e4b2;
-}
-.rz3d-series-head p {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  color: #9fb8ae;
-}
-.rz3d-series-close {
-  border: 1px solid rgba(214, 186, 126, 0.32);
-  background: rgba(16, 45, 42, 0.8);
-  color: #f4eddb;
-  width: 32px;
-  height: 32px;
-  border-radius: 999px;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(132, 118, 82, 0.3);
 }
 
-.rz3d-series-ranking {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.rz3d-series-row {
+.rz3d-ledger-series-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(18, 52, 46, 0.82);
-  border: 1px solid rgba(214, 186, 126, 0.2);
-}
-.rz3d-series-row.is-self {
-  border-color: rgba(229, 195, 120, 0.65);
-  box-shadow: 0 0 14px rgba(214, 186, 126, 0.18);
-}
-
-.rz3d-series-rank {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #d6ba7e;
-  min-width: 48px;
-}
-.rz3d-series-name {
-  flex: 1;
-  font-size: 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rz3d-series-net {
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.rz3d-series-net.is-pos {
-  color: #86efac;
-}
-.rz3d-series-net.is-neg {
-  color: #fca5a5;
+  justify-content: space-between;
+  font-size: 13px;
 }
 
 .rz3d-series-actions {
@@ -1149,7 +1059,7 @@
 .rz3d-series-wait-note {
   margin-right: auto;
   font-size: 12.5px;
-  color: #d6ba7e;
+  opacity: 0.8;
 }
 .rz3d-btn-danger {
   background: rgba(153, 27, 27, 0.85);

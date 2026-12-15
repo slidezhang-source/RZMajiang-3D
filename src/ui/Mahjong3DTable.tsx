@@ -51,7 +51,7 @@ import { MahjongWorld } from '../world/MahjongWorld';
 import {
   DEFAULT_ROUND_LIMIT,
   OnlineRoundLimitField,
-  OnlineSeriesSummaryModal,
+  OnlineSeriesActionsPortal,
   normalizeRoundLimit,
 } from './OnlineSeriesControls';
 import './hud.css';
@@ -299,16 +299,17 @@ export default function Mahjong3DTable() {
     setOpenPopup((cur) => (cur === 'debug' ? null : cur));
   }, [interaction.canDebugSwap]);
 
+  const seriesFinished = Boolean(isOnline && room?.seriesFinished);
+
   useEffect(() => {
     setOpenPopup((cur) => {
       if (cur === 'guide') return cur;
-      return settlementVisuals.settlementReady
-        ? 'settlement'
-        : cur === 'settlement'
-        ? null
-        : cur;
+      if (settlementVisuals.settlementReady) {
+        return seriesFinished ? 'score' : 'settlement';
+      }
+      return cur === 'settlement' ? null : cur;
     });
-  }, [settlementVisuals.settlementReady]);
+  }, [settlementVisuals.settlementReady, seriesFinished]);
 
   useEffect(() => {
     if (!ting.currentTingHint) {
@@ -1413,7 +1414,7 @@ export default function Mahjong3DTable() {
                 : '动画播放中，已挂起操作等待提交…'}
             </div>
           )}
-          {settlementVisuals.settlementReady && openPopup !== 'settlement' && (
+          {settlementVisuals.settlementReady && openPopup !== 'settlement' && openPopup !== 'score' && (
             <div className="rz3d-settled-actions">
               {isOnline && room?.status === 'settled' && !room.seriesFinished && (() => {
                 const occupied = room.seats.filter((s): s is NonNullable<typeof s> => Boolean(s));
@@ -1434,12 +1435,21 @@ export default function Mahjong3DTable() {
                   </div>
                 );
               })()}
+              {isOnline && room?.seriesFinished && (
+                <button
+                  type="button"
+                  className="rz3d-view-settlement-btn"
+                  onClick={() => togglePopup('score')}
+                >
+                  查看得分汇总
+                </button>
+              )}
               <button
                 type="button"
                 className="rz3d-view-settlement-btn"
                 onClick={() => togglePopup('settlement')}
               >
-                {isOnline && room?.seriesFinished ? '查看得分汇总' : '查看结算'}
+                查看结算
               </button>
             </div>
           )}
@@ -1627,44 +1637,10 @@ export default function Mahjong3DTable() {
             />
           )}
 
-        {/* 结算总览 / 达到局数上限后弹出联机得分汇总面板 */}
+        {/* 结算总览 + 逐家计分明细二级弹窗 */}
         {state.settlement &&
           settlementVisuals.settlementReady &&
-          openPopup === 'settlement' &&
-          (isOnline && room?.seriesFinished ? (
-            <OnlineSeriesSummaryModal
-              roomCode={room.roomCode}
-              roundsPlayed={room.roundsPlayedInSeries ?? room.roundLimit ?? DEFAULT_ROUND_LIMIT}
-              roundLimit={room.roundLimit ?? DEFAULT_ROUND_LIMIT}
-              activeIds={activeIds}
-              names={{
-                0: room.seats[0]?.nickname ?? '玩家A',
-                1: room.seats[1]?.nickname ?? '玩家B',
-                2: room.seats[2]?.nickname ?? '玩家C',
-                3: room.seats[3]?.nickname ?? '玩家D',
-              }}
-              selfPlayerId={state.selfPlayerId}
-              isHost={Boolean(seat?.isHost)}
-              ledger={scoreLedger}
-              seatCoins={coinsSession.balances}
-              initialCoins={room.initialCoins ?? configuredInitialCoins}
-              onContinue={(nextLimit) => {
-                setLiveCoinDeltas(null);
-                closePopup();
-                online.continueSeries(nextLimit);
-              }}
-              onEnd={() => {
-                setLiveCoinDeltas(null);
-                closePopup();
-                online.endSeries();
-              }}
-              onViewTable={closePopup}
-              onLeaveRoom={() => {
-                clearCoinsOnExit();
-                leaveOnlineRoom();
-              }}
-            />
-          ) : (
+          openPopup === 'settlement' && (
             <SettlementModal
               result={state.settlement}
               selfPlayerId={state.selfPlayerId}
@@ -1673,7 +1649,11 @@ export default function Mahjong3DTable() {
                 setLiveCoinDeltas(null);
                 if (isOnline) {
                   closePopup();
-                  online.rematch();
+                  if (seriesFinished) {
+                    togglePopup('score');
+                  } else {
+                    online.rematch();
+                  }
                   return;
                 }
                 const world = worldRef.current;
@@ -1689,7 +1669,7 @@ export default function Mahjong3DTable() {
               }}
               onViewTable={closePopup}
             />
-          ))}
+          )}
 
         {/* 牌桌设置弹窗（单机：人机间隔/不洗牌/策略；联机：本人托管策略） */}
         {openPopup === 'settings' && !isOnline && (
@@ -1724,15 +1704,38 @@ export default function Mahjong3DTable() {
           />
         )}
 
-        {/* 跨局累计总得分账本 */}
+        {/* 跨局累计总得分账本（满局时在底部注入续局/结束对局操作区） */}
         {openPopup === 'score' && (
-          <ScoreLedgerModal
-            ledger={scoreLedger}
-            onClose={closePopup}
-            onClear={clearScoreLedger}
-            selfPlayerId={state.selfPlayerId}
-            roomNames={roomNames}
-          />
+          <>
+            <ScoreLedgerModal
+              ledger={scoreLedger}
+              onClose={closePopup}
+              onClear={clearScoreLedger}
+              selfPlayerId={state.selfPlayerId}
+              roomNames={roomNames}
+            />
+            {seriesFinished && room && (
+              <OnlineSeriesActionsPortal
+                roundsPlayed={room.roundsPlayedInSeries ?? room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+                roundLimit={room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+                isHost={Boolean(seat?.isHost)}
+                onContinue={(nextLimit) => {
+                  setLiveCoinDeltas(null);
+                  closePopup();
+                  online.continueSeries(nextLimit);
+                }}
+                onEnd={() => {
+                  setLiveCoinDeltas(null);
+                  closePopup();
+                  online.endSeries();
+                }}
+                onLeaveRoom={() => {
+                  clearCoinsOnExit();
+                  leaveOnlineRoom();
+                }}
+              />
+            )}
+          </>
         )}
 
         {/* 牌桌内规则速查 */}
