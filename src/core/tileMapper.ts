@@ -33,9 +33,19 @@ interface LogicalTileDraft extends Omit<PhysicalTileDescriptor, 'uid'> {
  */
 export class TileIdentityTracker {
   private prevByUid = new Map<number, PhysicalTileDescriptor>();
+  private selectedDiscardUid?: number;
+
+  /** 引擎按牌面出牌，只有前端知道玩家点中或拖出了哪一张同名牌。 */
+  noteDiscard(handIndex: number, card: Card): void {
+    this.selectedDiscardUid = [...this.prevByUid.values()].find(
+      p => p.zone === 'hand' && p.side === 0 && p.slotIndex === handIndex &&
+        p.card && cardEq(p.card, card),
+    )?.uid;
+  }
 
   reset(): void {
     this.prevByUid.clear();
+    this.selectedDiscardUid = undefined;
   }
 
   buildDescriptors(params: {
@@ -60,7 +70,7 @@ export class TileIdentityTracker {
     } = params;
 
     if (state.phase === 'idle') {
-      this.prevByUid.clear();
+      this.reset();
       return [];
     }
 
@@ -581,19 +591,40 @@ export class TileIdentityTracker {
       if (!prevBySig.has(sig)) prevBySig.set(sig, p.uid);
     }
 
-    // 出牌后按原先的顺序匹配同名牌，让保留的摸牌沿用原实体。
-    const hand = prevList.filter((p) => p.zone === 'hand' && p.side === 0);
-    const nextHand = drafts.filter((d) => d.zone === 'hand' && d.side === 0);
-    if (hand.some((p) => p.hasDrawnGap) && nextHand.length === hand.length - 1 &&
-        nextHand.every((d) => !d.hasDrawnGap && d.subIndex === 0)) {
-      hand.sort((a, b) => a.slotIndex - b.slotIndex);
-      for (const draft of nextHand) {
-        const match = hand.find((p) => !usedUids.has(p.uid) && p.card && draft.card &&
-          cardEq(p.card, draft.card));
-        if (!match) continue;
-        usedUids.add(match.uid);
-        assigned[drafts.indexOf(draft)] = { ...draft, uid: match.uid };
+    const bind = (idx: number, old: PhysicalTileDescriptor | undefined) => {
+      if (!old) return;
+      assigned[idx] = { ...drafts[idx], uid: old.uid };
+      usedUids.add(old.uid);
+    };
+
+    // 同槽优先会让整体平移的对子交叉换位。先按本家手牌从左到右的顺序匹配，
+    // 包括碰后无摸牌间隔的出牌。右侧新摸牌自然排在已有的同名牌之后。
+    const hand = prevList.filter(p => p.zone === 'hand' && p.side === 0);
+    const nextHand = drafts.filter(d => d.zone === 'hand' && d.side === 0);
+    const handChanged =
+      hand.length !== nextHand.length || nextHand.some(d => !prevBySig.has(d.matchSig));
+    if (handChanged) {
+      const selected = hand.find(p => p.uid === this.selectedDiscardUid);
+      this.selectedDiscardUid = undefined;
+      if (selected?.card) {
+        // 只认本家新增的弃牌，兼容联机快照直接落河以及出牌前的悬停刷新。
+        const { card, playerId } = selected;
+        const isOwnDiscard = (tile: LogicalTileDraft | PhysicalTileDescriptor) =>
+          tile.playerId === playerId && (tile.zone === 'pending_discard' || tile.zone === 'river');
+        const riverSize = prevList.filter(isOwnDiscard).length;
+        const index = drafts.findIndex(
+          d => isOwnDiscard(d) && d.slotIndex === riverSize && d.card && cardEq(d.card, card),
+        );
+        if (index >= 0) bind(index, selected);
       }
+      drafts.forEach((d, i) => {
+        const { card, playerId } = d;
+        if (d.zone !== 'hand' || d.side !== 0 || !card) return;
+        const match = hand.find(
+          p => p.playerId === playerId && !usedUids.has(p.uid) && p.card && cardEq(p.card, card),
+        );
+        bind(i, match);
+      });
     }
 
     // Pass 1: 完全同槽位/同签名精确命中（保持静止牌 100% 稳定）
@@ -610,10 +641,6 @@ export class TileIdentityTracker {
     const releasedPrev = prevList.filter((p) => !usedUids.has(p.uid));
 
     // 先保留补杠的三张碰牌，再取外部弃牌，余下张数来自本家手牌。
-    const bind=(idx:number,old:PhysicalTileDescriptor|undefined)=>{
-      if(!old)return;
-      assigned[idx]={...drafts[idx],uid:old.uid};usedUids.add(old.uid);
-    };
     drafts.forEach((d,i)=>{
       if(assigned[i]||d.zone!=='meld_gang'||!d.card)return;
       bind(i,releasedPrev.find(p=>!usedUids.has(p.uid)&&p.zone==='meld_peng'&&p.playerId===d.playerId&&p.slotIndex===d.slotIndex&&p.subIndex===d.subIndex&&p.card&&cardEq(p.card,d.card!)));
