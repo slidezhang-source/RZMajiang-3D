@@ -59,6 +59,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
           t,
           anchor,
           flash,
+          hideBeamAndAura: id === 'blossom',
           title: meta.title,
           tone: meta.tone,
           titleHeight: meta.titleHeight,

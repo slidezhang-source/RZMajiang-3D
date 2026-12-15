@@ -3,6 +3,7 @@ import type { Card } from '@engine/types/card';
 import { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { BURST_RADIUS, burstAge } from '../../world/KongBlast';
 import { createRobWind, type RobFlight } from './robWind';
+import { createBlossomGarden } from './blossomGarden';
 import { createKongFirework } from './kongFirework';
 import type { Hu3DMaterials } from './materials';
 import {
@@ -38,9 +39,7 @@ function seatAnchor(seat: number, r: number, y = 0) {
   return new T.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
 }
 
-/** 单朵 3D 花卉构造器（梅 / 兰 / 菊） */
-function createBlossomMesh(
-  kind: 'plum' | 'orchid' | 'chrysanthemum',
+function createFireChrysanthemum(
   petalMat: T.Material,
   goldMat: T.Material,
   scale = 1,
@@ -50,29 +49,7 @@ function createBlossomMesh(
   group.add(center);
 
   const pivots: { pivot: T.Group; maxRot: number }[] = [];
-  if (kind === 'plum') {
-    const geo = createCurvedPetalGeometry(0.16, 0.22, 0.05);
-    for (let i = 0; i < 5; i++) {
-      const ring = new T.Group();
-      ring.rotation.y = (i / 5) * Math.PI * 2;
-      const pv = new T.Group();
-      pv.add(new T.Mesh(geo, petalMat));
-      ring.add(pv);
-      group.add(ring);
-      pivots.push({ pivot: pv, maxRot: 1.1 });
-    }
-  } else if (kind === 'orchid') {
-    const geo = createCurvedPetalGeometry(0.11, 0.28, 0.04);
-    for (let i = 0; i < 5; i++) {
-      const ring = new T.Group();
-      ring.rotation.y = ((i - 2) * 0.88);
-      const pv = new T.Group();
-      pv.add(new T.Mesh(geo, petalMat));
-      ring.add(pv);
-      group.add(ring);
-      pivots.push({ pivot: pv, maxRot: 1.02 });
-    }
-  } else {
+  {
     const outerGeo = createCurvedPetalGeometry(0.075, 0.3, 0.05);
     const innerGeo = createCurvedPetalGeometry(0.065, 0.21, 0.04);
     for (let i = 0; i < 14; i++) {
@@ -122,67 +99,7 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
     root.add(g);
   });
 
-  // 16: 杠上花（四君子立体花簇 + 翠竹 + 胡牌）
-  const blossomRig = (() => {
-    const g = scenes.blossom;
-    const tile = new T.Mesh(tileFactory.geometry, tileFactory.getMaterials({ suit: 'wan', rank: 7 }));
-    tile.castShadow = tile.receiveShadow = true;
-    g.add(tile);
-
-    // 四组翠竹
-    const bamboos: T.Group[] = [];
-    for (const [x, z, rz] of [
-      [-0.86, -0.35, 0.22],
-      [-0.65, -0.58, 0.14],
-      [0.86, -0.35, -0.22],
-      [0.65, -0.58, -0.14],
-    ]) {
-      const bm = new T.Group();
-      for (let seg = 0; seg < 4; seg++) {
-        const stalk = new T.Mesh(new T.CylinderGeometry(0.025, 0.03, 0.24, 8), mats.leafGreen);
-        stalk.position.y = 0.12 + seg * 0.25;
-        const node = new T.Mesh(new T.TorusGeometry(0.032, 0.008, 6, 12), mats.paleGold);
-        node.rotation.x = Math.PI / 2;
-        node.position.y = 0.24 + seg * 0.25;
-        const leaf = new T.Mesh(createCurvedPetalGeometry(0.07, 0.24, 0.03), mats.leafGreen);
-        leaf.position.set(0, 0.22 + seg * 0.25, 0);
-        leaf.rotation.set(0.95, seg % 2 ? 1.2 : -1.2, 0);
-        bm.add(stalk, node, leaf);
-      }
-      bm.position.set(x, 0, z);
-      bm.rotation.z = rz;
-      g.add(bm);
-      bamboos.push(bm);
-    }
-
-    const specs: Array<{
-      kind: 'plum' | 'orchid' | 'chrysanthemum';
-      mat: T.Material;
-      pos: [number, number, number];
-      scale: number;
-      delay: number;
-    }> = [
-      { kind: 'plum', mat: mats.petalPink, pos: [-0.62, 0.72, -0.18], scale: 0.9, delay: 0.06 },
-      { kind: 'orchid', mat: mats.petalViolet, pos: [-0.15, 0.92, -0.28], scale: 0.92, delay: 0.1 },
-      { kind: 'chrysanthemum', mat: mats.petalIvory, pos: [0.48, 0.82, -0.22], scale: 0.88, delay: 0.14 },
-      { kind: 'orchid', mat: mats.petalIvory, pos: [-0.82, 0.42, 0.06], scale: 0.85, delay: 0.16 },
-      { kind: 'chrysanthemum', mat: mats.petalGold, pos: [-0.36, 0.56, -0.08], scale: 1.02, delay: 0.18 },
-      { kind: 'plum', mat: mats.petalEmber, pos: [0.24, 0.62, -0.1], scale: 0.95, delay: 0.22 },
-      { kind: 'orchid', mat: mats.petalPink, pos: [0.76, 0.46, 0.08], scale: 0.9, delay: 0.24 },
-      { kind: 'plum', mat: mats.petalIvory, pos: [-0.52, 0.26, 0.22], scale: 0.84, delay: 0.26 },
-      { kind: 'chrysanthemum', mat: mats.petalEmber, pos: [0.54, 0.28, 0.2], scale: 0.9, delay: 0.28 },
-    ];
-    const flowers = specs.map((s) => {
-      const f = createBlossomMesh(s.kind, s.mat, mats.gold, s.scale);
-      f.group.position.set(...s.pos);
-      f.group.rotation.x = 0.55;
-      g.add(f.group);
-      return { f, ...s };
-    });
-    const sparks = createSparkleField(mats.starTex, 0xffe8b2, 14, 0.12);
-    g.add(sparks.group);
-    return { tile, bamboos, flowers, sparks };
-  })();
+  const blossomRig = createBlossomGarden(scenes.blossom, mats, tileFactory);
 
   // 杠上炮：胡牌张飞向赢家，火菊、符牌和礼花留在放炮者面前。
   const afterRig = (() => {
@@ -191,7 +108,7 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
     tile.castShadow = tile.receiveShadow = true;
     const firework = createKongFirework(mats);
     const sourceGroup = new T.Group();
-    const chry = createBlossomMesh('chrysanthemum', mats.petalEmber, mats.gold, 1.72);
+    const chry = createFireChrysanthemum(mats.petalEmber, mats.gold, 1.72);
     chry.group.position.set(0, 0.84, 0);
     chry.group.rotation.x = 0.62;
     sourceGroup.add(chry.group);
@@ -345,28 +262,8 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
       const exit = 1 - smooth(t, 0.86, 1);
 
       if (id === 'blossom') {
-        const g = scenes.blossom;
-        g.position.copy(anchor);
-        g.rotation.y = viewYaw;
-        g.scale.setScalar(1.62);
-        const enter = easeOut(t / 0.25);
-        blossomRig.tile.material = tileFactory.getMaterials(winningCard);
-        blossomRig.tile.position.set(0, 0.48 + enter * 0.25, 0.24);
-        blossomRig.tile.rotation.set(-0.32, 0, 0);
-        blossomRig.tile.scale.setScalar(enter * exit);
-        blossomRig.bamboos.forEach((b, i) => {
-          const k = easeOut((t - i * 0.05) / 0.28);
-          b.scale.set(1, k * exit, 1);
-        });
-        blossomRig.flowers.forEach((item) => {
-          const k = smooth(t, item.delay, item.delay + 0.36);
-          item.f.setBloom(k);
-          item.f.group.scale.setScalar(item.scale * k * exit);
-        });
-        blossomRig.sparks.sprites.forEach((sp, i) => {
-          sp.position.set(Math.cos(i * 2.3 + t) * 0.9, 0.4 + (i % 4) * 0.22, Math.sin(i * 1.9) * 0.45);
-          sp.material.opacity = smooth(t, 0.2, 0.45) * exit * 0.75;
-        });
+        blossomRig.update(t, actor, winningCard);
+        anchor.copy(scenes.blossom.position);
       } else if (id === 'after') {
         const from = seatAnchor(source, BURST_RADIUS);
         const age = burstAge(t);
@@ -470,10 +367,11 @@ export function createSpecialHuEffects(mats: Hu3DMaterials, tileFactory: Rounded
       return { anchor, meta };
     },
     dispose() {
+      blossomRig.dispose();
       afterRig.firework.dispose();
       robRig.dispose();
       root.traverse((obj) => {
-        if (obj instanceof T.Mesh) obj.geometry.dispose();
+        if (obj instanceof T.Mesh && obj.geometry !== tileFactory.geometry) obj.geometry.dispose();
       });
     },
   };

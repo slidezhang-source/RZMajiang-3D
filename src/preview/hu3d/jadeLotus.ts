@@ -57,7 +57,60 @@ function petal(p: Palette, rose: boolean) {
   return node;
 }
 
+/** 两片带缺口的荷叶托住粉莲，叶脉从叶心向波浪边缘放射。 */
+function lotusPads(root: T.Group, p: Palette) {
+  const material = finish(
+    0x043934,
+    0x299261,
+    0xaee5a0,
+    0.26,
+    `
+    float r = vUv.y;
+    float vein = abs(sin(vUv.x*37.699 + .16*sin(r*6.)));
+    float rib = (1.-smoothstep(.0,.13,vein))*smoothstep(.13,.36,r);
+    float filaments = pow(abs(cos(vUv.x*113.1+r*2.)), 9.);
+    c *= .78 + .18*r + .08*filaments;
+    c = mix(c,light,.36*rib + .38*pow(r,18.) + .46*exp(-r*9.));
+  `,
+  );
+  function surface(u: number, r: number, v: T.Vector3) {
+    const a = -Math.PI * 0.43 + (tau - 0.36) * u;
+    const edge = 1 + 0.032 * Math.sin(7 * a) + 0.018 * Math.sin(13 * a);
+    v.set(
+      r * edge * Math.cos(a),
+      r * edge * Math.sin(a),
+      r * r * (0.23 + 0.085 * Math.sin(5 * a)) + 0.023 * Math.cos(12 * a) * r,
+    );
+  }
+  const pad = new T.Group();
+  pad.add(new T.Mesh(new ParametricGeometry(surface, 96, 15), material));
+  const drops = new Carving();
+  for (const [u, r, size] of [
+    [0.6, 0.67, 0.09],
+    [0.64, 0.75, 0.042],
+    [0.18, 0.51, 0.055],
+  ]) {
+    const v = new T.Vector3();
+    surface(u, r, v);
+    drops.oval(p.pearl, [v.x, v.y, v.z + size * 0.5], [size, size, size * 0.74]);
+  }
+  drops.mount(pad);
+  const pads = [pad, pad.clone()];
+  root.add(...pads);
+  return (t: number) => {
+    pads.forEach((leaf, i) => {
+      const sign = i ? 1 : -1;
+      const open = smooth(t, 0.04 + 0.06 * i, 0.36 + 0.06 * i);
+      const size = (i ? 1.03 : 1.23) * open;
+      leaf.position.set(sign * 1.79 * open, -1.28 + i * 0.32 + 0.06 * Math.sin(8 * t + i), -0.66);
+      leaf.scale.set(size, size * 0.79, size);
+      leaf.rotation.set(0.42 + 0.1 * Math.cos(9 * t + i), -sign * 0.26, sign * (0.35 * open + 0.1));
+    });
+  };
+}
+
 export function jadeLotus(root: T.Group, p: Palette, rose = false) {
+  const updatePads = rose ? lotusPads(root, p) : undefined;
   const flower = group(root, 0, 0.05);
   const template = petal(p, rose);
   const whorls = (rose ? [2.58, 1.93] : [2.53, 2.1, 1.62, 1.15]).map((length, layer) => {
@@ -114,6 +167,7 @@ export function jadeLotus(root: T.Group, p: Palette, rose = false) {
   return {
     center,
     update(t: number) {
+      updatePads?.(t);
       const unfurl = smooth(t, 0.03, 0.44);
       flower.rotation.set(
         0.92 - (rose ? 0.3 : 0.52) * unfurl + 0.12 * Math.sin(t * 10),

@@ -291,7 +291,7 @@ export function createTablePreview(host: HTMLElement) {
       isMultiWin ||
       settlement ||
       c.group === '大牌牌型' ||
-      (isHu3DCue(c.id) && c.id !== 'charge' && c.id !== 'responsible');
+      (isHu3DCue(c.id) && c.id !== 'charge' && c.id !== 'responsible' && c.id !== 'ready');
     const after = c.id === 'after';
     const duel = after || rob;
     const layoutKey = c.id + sequence + actor + (duel ? source + view + (rob ? windPower : blastLevel + blastPower) : '');
@@ -375,7 +375,7 @@ export function createTablePreview(host: HTMLElement) {
     );
 
     // 胡牌者最右侧单独陈列带间距的胡牌张（一炮多响时两家胡牌者同时在最右侧亮出胡牌张）
-    if (reveal && !rob) {
+    if (reveal && !rob && c.id !== 'fullJi') {
       winTileExtra.visible = true;
       winTileExtra.material = factory.getMaterials(cueCard);
       winTileExtra.rotation.set(-Math.PI / 2, actorYaw, 0, 'YXZ');

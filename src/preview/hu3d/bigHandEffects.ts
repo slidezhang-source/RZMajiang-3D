@@ -4,7 +4,7 @@ import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { group, smooth, type Palette } from './carving';
 import { chasingDragon, earthMask } from './dragonReliefs';
 import { jadeLotus } from './jadeLotus';
-import { bambooBi, bell, cloud, doubleCoins, moonCharm } from './ornaments';
+import { whiteJadeBi, bell, cloud, doubleCoins, moonCharm } from './ornaments';
 import { landscape, palace } from './architecturalModels';
 
 export const tableCues = {
@@ -26,7 +26,7 @@ export const seatCues = {
   readyHu: '报听胡',
   breakBell: '杀报胡',
 };
-export const titles = { ...tableCues, ...seatCues };
+export const titles = { ...tableCues, ...seatCues, ready: '报听' };
 export type BigHandCueId = keyof typeof titles;
 export function isBigHand(id: string): id is BigHandCueId {
   return Object.hasOwn(titles, id);
@@ -74,10 +74,11 @@ export function buildBigHand(
     case 'pureSingle':
       return moonCharm(art, p, tiles, id === 'pureSingle');
     case 'pure':
-      return bambooBi(art, p);
+      return whiteJadeBi(art);
     case 'seven':
     case 'pureSeven':
       return jadeLotus(art, p, id === 'seven');
+    case 'ready':
     case 'readyHu':
     case 'breakBell':
       return bell(art, p, id === 'breakBell');

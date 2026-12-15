@@ -1,3 +1,4 @@
+import { BLOSSOM_SECONDS } from '../preview/hu3d/blossomGarden';
 import { KONG_DUEL_SECONDS } from '../world/KongBlast';
 import { STORM_SECONDS } from '../world/stormTimeline';
 import type { MahjongWorld } from '../world/MahjongWorld';
@@ -93,12 +94,14 @@ const PATTERN_TO_HU3D: Record<string, { cueId: Hu3DCueId; duration: number }> = 
 function resolveHu3DSpec(effect?: GameEffect | null): { cueId: Hu3DCueId; duration: number } | null {
   if (!effect) return null;
   switch (effect.kind) {
+    case 'bao_ting':
+      return { cueId: 'ready', duration: GAME_EFFECT_CONFIG.bao_ting.duration / GAME_EFFECT_PLAYBACK_RATE };
     case 'chong_feng_ji':
       return { cueId: 'charge', duration: 1500 };
     case 'responsibility_ji':
       return { cueId: 'responsible', duration: 1500 };
     case 'gang_shang_hua':
-      return { cueId: 'blossom', duration: 1900 };
+      return { cueId: 'blossom', duration: BLOSSOM_SECONDS * 1000 };
     case 'gang_shang_pao':
       return { cueId: 'after', duration: KONG_DUEL_SECONDS * 1000 };
     case 'qiang_gang':

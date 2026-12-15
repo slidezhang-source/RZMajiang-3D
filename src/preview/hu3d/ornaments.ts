@@ -288,7 +288,10 @@ export function moonCharm(root: T.Group, p: Palette, tiles: RoundedTileFactory, 
   chain.add(tile);
   const drop = tassel(chain, p, 0, -2.91, 0, jade);
   drop.scale.setScalar(0.74);
-  const wisps = [cloud(root, p, -1.46, -1.56, 0.63, 0.77), cloud(root, p, 1.72, 0.98, -0.43, -0.74)];
+  const wisps = [
+    cloud(root, p, -1.46, -1.56, 0.63, 0.77),
+    cloud(root, p, 1.72, 0.98, -0.43, -0.74),
+  ];
   const stars = group(root, 0, 0, -0.21);
   for (const [x, y, r] of [
     [-0.42, 1.21, 0.32],
@@ -320,57 +323,103 @@ export function moonCharm(root: T.Group, p: Palette, tiles: RoundedTileFactory, 
       drop.rotation.z = 0.25 * Math.sin(16 * t);
       stars.scale.setScalar(enter * (1 + 0.035 * Math.cos(t * 13)));
       wisps.forEach(
-        (w, i) => (w.position.x = (i ? 1 : -1) * (1.75 + 1.3 * (1 - enter) + 0.22 * Math.sin(t * 7))),
+        (w, i) =>
+          (w.position.x = (i ? 1 : -1) * (1.75 + 1.3 * (1 - enter) + 0.22 * Math.sin(t * 7))),
       );
     },
   };
 }
 
-export function bambooBi(root: T.Group, p: Palette) {
-  const bi = group(root);
-  const c = new Carving();
-  c.add(p.jade, new T.TorusGeometry(1.65, 0.59, 32, 96).scale(1, 1, 0.58));
-  for (const r of [1.1, 1.33, 2.01, 2.21]) c.ring(p.ivory, r, 0.034, 0, 0, 0.27);
-  for (let j = 0; j < 12; j++) {
-    const a = (tau * j) / 12;
-    c.oval(p.gold, [1.65 * Math.cos(a), 1.65 * Math.sin(a), 0.335], [0.1, 0.235, 0.05], a);
-  }
-  c.mount(bi);
-  const bamboo = group(root, -1.33, -2, 0.55);
-  for (let i = 0; i < 4; i++) {
-    const x = i * 0.45,
-      y = i * 0.9;
-    c.line(p.deepJade, [
-      [x, y, 0, 0.089],
-      [x + 0.2, y + 0.45, 0, 0.06],
-      [x + 0.45, y + 0.9, 0, 0.073],
-    ]);
-    c.oval(p.ivory, [x, y, 0.018], [0.14, 0.066, 0.096], -0.44);
-    const s = i % 2 ? -1 : 1;
-    if (i === 0) continue;
-    for (let j = 0; j < 3; j++) {
-      const dx = s * (0.48 + j * 0.39);
-      c.line(
-        j === 1 ? p.jade : p.celadon,
-        [
-          [x, y, 0, 0],
-          [x + dx * 0.55, y + 0.59 - 0.21 * j, 0.06, 0.129],
-          [x + dx, y + 1.03 - 0.56 * j, 0.11, 0],
-        ],
-        0.45,
-      );
-    }
-  }
-  c.mount(bamboo);
+// 将墨色和棉絮纹锁在玉料自身坐标内，转动时只有柔光沿弧面移动。
+export function whiteJadeBi(root: T.Group) {
+  const stone = new T.ShaderMaterial({
+    vertexShader: `
+      varying vec3 stonePos, viewNormal;
+      void main() {
+        stonePos = position;
+        viewNormal = normalMatrix * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 stonePos, viewNormal;
+      float hash(vec2 p) {
+        vec3 q = fract(p.xyx * vec3(.1031,.1030,.0973));
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float noise(vec2 p) {
+        vec2 cell = floor(p), f = fract(p);
+        f = f*f*(3.-2.*f);
+        return mix(mix(hash(cell), hash(cell+vec2(1.,0.)), f.x),
+                   mix(hash(cell+vec2(0.,1.)), hash(cell+1.), f.x), f.y);
+      }
+      float cloud(vec2 p) {
+        mat2 turn = mat2(1.6,1.2,-1.2,1.6);
+        float v = 0.;
+        float w = .53;
+        for (int i=0;i<4;i++) {
+          v += w * noise(p);
+          p = turn*p + vec2(5.8,2.3);
+          w *= .5;
+        }
+        return v;
+      }
+      void main() {
+        vec3 n = normalize(viewNormal);
+        vec2 p = stonePos.xy + stonePos.z * vec2(.18,.36);
+        float warp = cloud(p*1.6);
+        float silk = cloud(p*vec2(3.,7.) + warp*3.5);
+        vec2 swirls = p + vec2(.47*(silk-.5),.88*(warp-.45));
+        float basin = length((swirls + vec2(1.21,.98))*vec2(.86,1.15));
+        float mist = length((swirls - vec2(.46,1.8))*vec2(.67,1.47));
+        float stain = exp(-basin*basin*1.13) + .57*exp(-mist*mist*1.64);
+        float ink = smoothstep(.1,1.,stain*(.39+.89*silk)+.38*(warp-.45));
+        vec3 milk = mix(vec3(.63,.78,.72),vec3(1.,.975,.865),.36+silk*.56);
+        vec3 jade = mix(milk,vec3(.17,.44,.33),smoothstep(.0,.65,ink));
+        jade = mix(jade,vec3(.006,.068,.048),smoothstep(.39,.98,ink));
+        float soft = dot(n,normalize(vec3(-.54,.71,.55)));
+        float rim = pow(1.-abs(n.z),2.);
+        vec3 c = jade * (.61+.36*soft+.12*warp);
+        c += vec3(.15,.22,.19)*rim*(1.-.65*ink);
+        c += vec3(.95,1.,.92) * (.18*pow(max(0.,dot(n,normalize(vec3(-.35,.52,.8)))),9.)
+             + .32*pow(max(0.,dot(n,normalize(vec3(.54,.48,.68)))),46.));
+        gl_FragColor = vec4(c,1.);
+        #include <colorspace_fragment>
+      }`,
+  });
+  // 圆润的内外倒角和两道浅刻弦纹均由同一圈白玉车出。
+  const profile = [
+    [0.94, 0],
+    [0.96, -0.16],
+    [1.09, -0.27],
+    [1.5, -0.32],
+    [2.06, -0.28],
+    [2.26, -0.18],
+    [2.31, 0],
+    [2.26, 0.18],
+    [2.15, 0.245],
+    [2.07, 0.266],
+    [2.035, 0.247],
+    [2, 0.282],
+    [1.79, 0.318],
+    [1.44, 0.322],
+    [1.24, 0.3],
+    [1.2, 0.269],
+    [1.16, 0.282],
+    [1.04, 0.239],
+    [0.96, 0.155],
+    [0.94, 0],
+  ].map(([r, z]) => new T.Vector2(r, z));
+  const curve = new T.SplineCurve(profile);
+  const bi = new T.Mesh(new T.LatheGeometry(curve.getPoints(96), 128).rotateX(Math.PI / 2), stone);
+  root.add(bi);
   return {
     update(t: number) {
       bi.rotation.set(
-        0.17 * Math.sin(9 * t),
-        1.58 * (1 - smooth(t, 0, 0.28)) + 0.16 * Math.cos(t * 8),
-        t * 0.85,
+        0.22 * Math.sin(8 * t),
+        1.46 * (1 - smooth(t, 0, 0.34)) + 0.26 * Math.cos(t * 7),
+        t * 0.68,
       );
-      bamboo.scale.setScalar(smooth(t, 0.05, 0.37));
-      bamboo.rotation.z = 0.052 * Math.sin(t * 12);
     },
   };
 }
@@ -548,11 +597,16 @@ export function bell(root: T.Group, p: Palette, transfer: boolean) {
       const swing = origin ? 1 - smooth(t, 0.13, 0.22) + restored : 1;
       hanger.rotation.z = 0.42 * Math.sin(swingTime * 18) * Math.exp(-swingTime * 2.85) * swing;
       hanger.rotation.x = (0.135 + 0.11 * Math.sin(swingTime * 18)) * swing;
-      clapper.rotation.z = -0.64 * Math.sin(swingTime * 18 - 0.55) * Math.exp(-swingTime * 2.2) * swing;
+      clapper.rotation.z =
+        -0.64 * Math.sin(swingTime * 18 - 0.55) * Math.exp(-swingTime * 2.2) * swing;
       if (origin) {
         const flight = smooth(t, 0.315, 0.6);
         const size = T.MathUtils.lerp(origin.z, 1, flight);
-        hanger.position.set(origin.x * (1 - flight), origin.y * (1 - flight) + 2.45 * size - 0.42, 0);
+        hanger.position.set(
+          origin.x * (1 - flight),
+          origin.y * (1 - flight) + 2.45 * size - 0.42,
+          0,
+        );
         hanger.scale.setScalar(size * smooth(t, 0, 0.11));
         pieces.forEach(({ pivot, center, sign }, i) => {
           const { arc, spread, size: scale } = sample(origin, i, t);

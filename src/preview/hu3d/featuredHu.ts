@@ -6,9 +6,13 @@ import { TILE_H, TILE_D, type RoundedTileFactory } from '../../world/RoundedTile
 import { SELF_HAND_RADIUS, OPPONENT_HAND_RADIUS } from '../../world/TableLayoutEngine';
 import type { Card } from '@engine/types/card';
 
-const local = (id: BigHandCueId) => Object.hasOwn(seatCues, id);
+const local = (id: BigHandCueId) => id === 'ready' || Object.hasOwn(seatCues, id);
 const cool = (id: BigHandCueId) =>
-  id.startsWith('pure') || id === 'readyHu' || id === 'breakBell' || id === 'earth';
+  id.startsWith('pure') ||
+  id === 'ready' ||
+  id === 'readyHu' ||
+  id === 'breakBell' ||
+  id === 'earth';
 
 function inscription(text: string, jade: boolean, small: boolean) {
   const canvas = document.createElement('canvas');
@@ -125,7 +129,10 @@ function backdrop(id: BigHandCueId) {
         #include <colorspace_fragment>
       }`,
   });
-  const mesh = new T.Mesh(local(id) ? new T.PlaneGeometry(12, 12) : new T.PlaneGeometry(96, 96), mat);
+  const mesh = new T.Mesh(
+    local(id) ? new T.PlaneGeometry(12, 12) : new T.PlaneGeometry(96, 96),
+    mat,
+  );
   mesh.position.z = -2.6;
   mesh.renderOrder = 5;
   return mesh;
@@ -329,9 +336,15 @@ function createScene(
   return {
     root,
     origin: rig.origin,
-    update(t: number, card: Card) {
+    update(t: number, card: Card, dropHeight: number) {
       const exit = 1 - smooth(t, rig.origin ? 0.91 : 0.84, 1);
-      const fade = (rig.origin ? smooth(t, 0.33, 0.61) : smooth(t, 0, 0.17)) * exit;
+      const declaration = id === 'ready';
+      const fade =
+        (declaration
+          ? smooth(t, 0.42, 0.66)
+          : rig.origin
+            ? smooth(t, 0.33, 0.61)
+            : smooth(t, 0, 0.17)) * exit;
       root.visible = t > 0 && t < 1;
       if (rig.origin && departure && departAura && departureLight) {
         const { x, y, z: ratio } = rig.origin;
@@ -340,19 +353,33 @@ function createScene(
         const strength = smooth(t, 0, 0.1) * (1 - smooth(t, 0.33, 0.59));
         departure.visible = strength > 0;
         departureLight.material.opacity =
-          strength * (0.51 + 0.13 * Math.sin(t * 24) + 0.48 * Math.sin(Math.PI * smooth(t, 0.16, 0.32)));
+          strength *
+          (0.51 + 0.13 * Math.sin(t * 24) + 0.48 * Math.sin(Math.PI * smooth(t, 0.16, 0.32)));
         departAura(t * 1.9, strength, art.position);
       }
       art.scale.setScalar((rig.origin ? 1 : smooth(t, 0, 0.18)) * exit);
       art.rotation.z = (jade ? 1 : 0.26) * (1 - exit);
       art.position.y = 0.42 - (id === 'earthDragon' || id === 'pureEarth' ? 1.6 : 0) * (1 - exit);
-      rig.update(t, card);
+      if (declaration) {
+        // 从屏幕上沿入场，落稳后摇铃。光环和题字留在报听者面前。
+        const descent = 1 - smooth(t, -0.1, 0.67);
+        const swing = Math.max(0, t - 0.57);
+        art.position.y =
+          0.42 + dropHeight * descent - 0.16 * Math.sin(swing * 24) * Math.exp(-swing * 7);
+        art.scale.setScalar((1 - 0.18 * descent) * exit);
+        art.rotation.z = 0.065 * Math.sin(t * 9) * descent;
+        rig.update(swing * 1.94, card);
+      } else rig.update(t, card);
       aura(t, fade, emitter.position);
       light.material.opacity = fade * (0.51 + 0.13 * Math.sin(t * 24));
       if (rig.origin) light.material.opacity += 0.47 * Math.sin(Math.PI * smooth(t, 0.665, 0.817));
-      title.material.opacity =
-        (rig.origin ? smooth(t, 0.55, 0.73) : local(id) ? smooth(t, 0.1, 0.26) : smooth(t, 0.26, 0.43)) *
-        exit;
+      title.material.opacity = declaration
+        ? fade
+        : (rig.origin
+            ? smooth(t, 0.55, 0.73)
+            : local(id)
+              ? smooth(t, 0.1, 0.26)
+              : smooth(t, 0.26, 0.43)) * exit;
       title.position.set(0, -3.11 - 0.35 * (1 - title.material.opacity), 0);
       return local(id) ? 0 : 0.81 * fade;
     },
@@ -428,8 +455,9 @@ export function createFeaturedHu(
         root.position.set(0, 0, -depth);
         root.scale.setScalar(Math.min(height, width * 1.22) / 9.6);
       }
+      const dropHeight = (height * 0.5 - root.position.y) / root.scale.x + 3.4;
       root.position.applyQuaternion(root.quaternion).add(camera.position);
-      return scene.update(t, card);
+      return scene.update(t, card, dropHeight);
     },
     dispose() {
       const materials = new Set<T.Material>(Object.values(p));
