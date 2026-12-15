@@ -646,7 +646,7 @@ export default function Mahjong3DTable() {
     loadSessionPlayerCoins(),
   );
   const [liveCoinDeltas, setLiveCoinDeltas] = useState<PlayerCoinsMap | null>(null);
-  const wasWaitingOnlineRef = useRef(false);
+  const prevOnlineStatusRef = useRef<string | null>(null);
 
   const handleChangeInitialCoins = useCallback((next: number) => {
     const saved = saveConfiguredInitialCoins(next);
@@ -711,23 +711,72 @@ export default function Mahjong3DTable() {
     return [...winners];
   }, [state.settlement, state.logEntries, state.gameEffects]);
 
-  // 联机大厅进入对局时按配置初始化每名玩家金币
+  // 联机房间金币权威同步：开局前/对局中/重连时直接对齐服务端 room.seatCoins
   useEffect(() => {
-    if (!isOnline) {
-      wasWaitingOnlineRef.current = false;
-      return;
-    }
-    if (showOnlineLobby) {
-      wasWaitingOnlineRef.current = true;
-      return;
-    }
-    if (wasWaitingOnlineRef.current) {
-      wasWaitingOnlineRef.current = false;
-      initCoinsForNewGame(configuredInitialCoins);
-    }
-  }, [isOnline, showOnlineLobby, configuredInitialCoins, initCoinsForNewGame]);
+    if (!isOnline || !room?.seatCoins) return;
+    if (room.status === 'settled' && !settlementVisuals.settlementReady) return;
+    const roomBalances: PlayerCoinsMap = {
+      0: room.seatCoins[0] ?? room.initialCoins ?? configuredInitialCoins,
+      1: room.seatCoins[1] ?? room.initialCoins ?? configuredInitialCoins,
+      2: room.seatCoins[2] ?? room.initialCoins ?? configuredInitialCoins,
+      3: room.seatCoins[3] ?? room.initialCoins ?? configuredInitialCoins,
+    };
+    const nextInit = room.initialCoins ?? configuredInitialCoins;
+    setCoinsSession((cur) => {
+      if (
+        cur.initialCoins === nextInit &&
+        cur.balances[0] === roomBalances[0] &&
+        cur.balances[1] === roomBalances[1] &&
+        cur.balances[2] === roomBalances[2] &&
+        cur.balances[3] === roomBalances[3]
+      ) {
+        return cur;
+      }
+      const synced: StoredPlayerCoinsSession = {
+        initialCoins: nextInit,
+        balances: roomBalances,
+        settledRoundId: cur.settledRoundId,
+      };
+      saveSessionPlayerCoins(synced);
+      return synced;
+    });
+  }, [
+    isOnline,
+    room?.status,
+    room?.initialCoins,
+    room?.seatCoins,
+    settlementVisuals.settlementReady,
+    configuredInitialCoins,
+  ]);
 
-  // 本局结算演出完成后，将净增减正式落账到各玩家金币余额
+  // 联机对局全员就绪自动开下一局时，在牌桌原地衔接 3D 洗牌码牌动画
+  useEffect(() => {
+    if (!isOnline || !room) {
+      prevOnlineStatusRef.current = null;
+      return;
+    }
+    const prevStatus = prevOnlineStatusRef.current;
+    prevOnlineStatusRef.current = room.status;
+    if (prevStatus === 'settled' && room.status === 'playing' && !tableInactive && worldRef.current && !shuffling) {
+      setOpenPopup(null);
+      setLiveCoinDeltas(null);
+      setShuffling(true);
+      const count = (room.gameRules?.allowedSuits.length ?? state.gameRules?.allowedSuits.length ?? 3) * 36;
+      const wall = trackerRef.current.fullWall(count);
+      worldRef.current.shuffle(wall, !noShuffleEnabled, () => {
+        setShuffling(false);
+      });
+    }
+  }, [
+    isOnline,
+    room,
+    tableInactive,
+    shuffling,
+    noShuffleEnabled,
+    state.gameRules?.allowedSuits.length,
+  ]);
+
+  // 本局结算演出完成后，将净增减正式落账到各玩家金币余额（联机优先采用服务端权威余额）
   useEffect(() => {
     if (!state.settlement || !settlementVisuals.settlementReady) return;
     const roundKey = [
@@ -742,14 +791,22 @@ export default function Mahjong3DTable() {
     if (coinsSession.settledRoundId === roundKey) return;
 
     const totals = state.settlement.totals;
-    const nextBalances: PlayerCoinsMap = {
-      0: coinsSession.balances[0] + totals[0],
-      1: coinsSession.balances[1] + totals[1],
-      2: coinsSession.balances[2] + totals[2],
-      3: coinsSession.balances[3] + totals[3],
-    };
+    const nextBalances: PlayerCoinsMap =
+      isOnline && room?.seatCoins
+        ? {
+            0: room.seatCoins[0] ?? coinsSession.balances[0] + totals[0],
+            1: room.seatCoins[1] ?? coinsSession.balances[1] + totals[1],
+            2: room.seatCoins[2] ?? coinsSession.balances[2] + totals[2],
+            3: room.seatCoins[3] ?? coinsSession.balances[3] + totals[3],
+          }
+        : {
+            0: coinsSession.balances[0] + totals[0],
+            1: coinsSession.balances[1] + totals[1],
+            2: coinsSession.balances[2] + totals[2],
+            3: coinsSession.balances[3] + totals[3],
+          };
     const nextSession: StoredPlayerCoinsSession = {
-      initialCoins: coinsSession.initialCoins,
+      initialCoins: isOnline && room?.initialCoins !== undefined ? room.initialCoins : coinsSession.initialCoins,
       balances: nextBalances,
       settledRoundId: roundKey,
     };
@@ -757,6 +814,9 @@ export default function Mahjong3DTable() {
     setCoinsSession(nextSession);
     setLiveCoinDeltas(null);
   }, [
+    isOnline,
+    room?.seatCoins,
+    room?.initialCoins,
     state.settlement,
     settlementVisuals.settlementReady,
     state.logEntries.length,
@@ -844,13 +904,20 @@ export default function Mahjong3DTable() {
           </div>
         )}
         <InitialCoinsPortalField
-          value={configuredInitialCoins}
-          onChange={handleChangeInitialCoins}
+          value={room?.initialCoins ?? configuredInitialCoins}
+          onChange={(next) => {
+            if (!room || seat?.isHost) {
+              handleChangeInitialCoins(next);
+            }
+            if (room && seat?.isHost) {
+              online.setInitialCoins(next);
+            }
+          }}
           variant="lobby"
         />
         <OnlineLobbyPanel
           lobby={online.lobby}
-          onCreateRoom={online.createRoom}
+          onCreateRoom={(nickname) => online.createRoom(nickname, configuredInitialCoins)}
           onJoinRoom={online.joinRoom}
           onReady={online.setReady}
           onAddBot={online.addBot}
@@ -1164,6 +1231,13 @@ export default function Mahjong3DTable() {
                 {isOffline && (
                   <span className="rz3d-mini-seal rz3d-seal-offline">断线</span>
                 )}
+                {isOnline && room?.status === 'settled' && settlementVisuals.settlementReady && seatInfo && (
+                  <span
+                    className={`rz3d-mini-seal ${seatInfo.ready ? 'rz3d-seal-ready' : 'rz3d-seal-wait'}`}
+                  >
+                    {seatInfo.ready ? '已准备' : '待准备'}
+                  </span>
+                )}
                 <span className="rz3d-seat-cards-count">{p.handCount}张</span>
                 <span
                   className={`rz3d-seat-coins ${liveCoinDeltas && liveCoinDeltas[p.id] !== 0 ? 'is-updating' : ''}`}
@@ -1295,13 +1369,34 @@ export default function Mahjong3DTable() {
             </div>
           )}
           {settlementVisuals.settlementReady && openPopup !== 'settlement' && (
-            <button
-              type="button"
-              className="rz3d-view-settlement-btn"
-              onClick={() => togglePopup('settlement')}
-            >
-              查看结算
-            </button>
+            <div className="rz3d-settled-actions">
+              {isOnline && room?.status === 'settled' && (() => {
+                const occupied = room.seats.filter((s): s is NonNullable<typeof s> => Boolean(s));
+                const readyCount = occupied.filter((s) => s.ready).length;
+                const selfReady = Boolean(seat?.ready);
+                return (
+                  <div className="rz3d-rematch-bar" role="region" aria-label="下一局准备">
+                    <span className="rz3d-rematch-progress">
+                      已准备 {readyCount}/{occupied.length}
+                    </span>
+                    <button
+                      type="button"
+                      className={`rz3d-btn ${selfReady ? '' : 'rz3d-btn-gold'}`}
+                      onClick={() => online.setReady(!selfReady)}
+                    >
+                      {selfReady ? '取消准备' : '准备下一局'}
+                    </button>
+                  </div>
+                );
+              })()}
+              <button
+                type="button"
+                className="rz3d-view-settlement-btn"
+                onClick={() => togglePopup('settlement')}
+              >
+                查看结算
+              </button>
+            </div>
           )}
         </div>
 

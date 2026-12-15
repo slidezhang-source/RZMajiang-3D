@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const entryFile = path.join(rootDir, 'node_modules', 'rzmajiang', 'Server', 'server.ts');
+const entryFile = path.join(rootDir, 'src', 'server', 'onlineServer.ts');
 const outDir = path.join(rootDir, 'dist-server');
 const outFile = path.join(outDir, 'online-server.mjs');
 
