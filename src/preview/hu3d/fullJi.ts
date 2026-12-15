@@ -7,7 +7,7 @@ import type { Hu3DMaterials } from './materials';
 const smooth = T.MathUtils.smoothstep;
 const landingDelays = [0.075, 0, 0.036, 0.107];
 
-function titleMap() {
+export function chickenTitleMap(text: string) {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
   canvas.height = 160;
@@ -50,7 +50,7 @@ function titleMap() {
   ctx.textBaseline = 'middle';
   ctx.font = 'bold 92px STKaiti, KaiTi, "Songti SC", serif';
   ctx.fillStyle = '#fff3bc';
-  ctx.fillText('满 鸡', 0, 4);
+  ctx.fillText(text, 0, 4, 288);
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
   return map;
@@ -64,7 +64,7 @@ export function createFullJi(
 ) {
   const root = new T.Group();
   root.visible = false;
-  const map = titleMap();
+  const map = chickenTitleMap('满 鸡');
   const titleMat = new T.SpriteMaterial({ map, depthWrite: false });
   const haloMat = new T.SpriteMaterial({
     map: mats.glowTex,

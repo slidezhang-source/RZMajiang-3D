@@ -1,11 +1,9 @@
 import * as T from 'three';
 import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
-import { group, smooth, type Palette } from './carving';
-import { chasingDragon, earthMask } from './dragonReliefs';
+import { type Palette } from './carving';
 import { jadeLotus } from './jadeLotus';
-import { whiteJadeBi, bell, cloud, doubleCoins, moonCharm } from './ornaments';
-import { landscape, palace } from './architecturalModels';
+import { whiteJadeBi, bell, doubleCoins, moonCharm } from './ornaments';
 
 export const tableCues = {
   dragon: '龙七对',
@@ -35,63 +33,45 @@ export function isBigHand(id: string): id is BigHandCueId {
 interface Rig {
   update(t: number, card: Card): void;
   center?: T.Group;
-  pearl?: T.Group;
   // Discarder's offset and scale relative to the winner, in the camera plane.
   origin?: T.Vector3;
 }
 
-function jadeDragon(root: T.Group, p: Palette, earth: boolean): Rig {
-  const jade = { ...p, red: p.deepJade, bronze: p.jade, gold: p.celadon, ivory: p.ivory, fire: p.fire };
-  const relief = group(root);
-  const dragon = earth ? { update: earthMask(relief, jade) } : chasingDragon(relief, jade);
-  const clouds = [cloud(root, p, -1.72, -1.89, 1.32, 0.79), cloud(root, p, 1.74, -1.76, 1.36, -0.89)];
-  if (!earth) relief.scale.x = -1;
-  return {
-    ...dragon,
-    update(t) {
-      dragon.update(t);
-      const enter = smooth(t, 0.08, 0.39);
-      clouds.forEach((w, i) => {
-        w.position.x = (i ? 1 : -1) * (1.84 + 1.7 * (1 - enter) + 0.23 * Math.cos(t * 10 + i));
-        w.position.y = -1.82 + 0.113 * Math.sin(t * 12 + i);
-        w.scale.y = enter * 0.82;
-      });
-    },
-  };
+export const worldSeconds = {
+  pairs: 4.2,
+  seven: 3.4,
+  single: 4.2,
+  dragon: 5.4,
+  pureDragon: 6.2,
+  earthDragon: 6.4,
+  pureEarth: 7,
+  sky: 8.6,
+  earth: 6.4,
+};
+export type WorldHand = keyof typeof worldSeconds;
+export type ReliefHand = Exclude<BigHandCueId, WorldHand>;
+export function isWorldHand(id: string): id is WorldHand {
+  return Object.hasOwn(worldSeconds, id);
 }
 
 export function buildBigHand(
-  id: BigHandCueId,
+  id: ReliefHand,
   art: T.Group,
   p: Palette,
   tiles: RoundedTileFactory,
 ): Rig {
   switch (id) {
-    case 'pairs':
     case 'purePairs':
-      return doubleCoins(art, p, id === 'purePairs');
-    case 'single':
+      return doubleCoins(art, p, true);
     case 'pureSingle':
-      return moonCharm(art, p, tiles, id === 'pureSingle');
+      return moonCharm(art, p, tiles, true);
     case 'pure':
       return whiteJadeBi(art);
-    case 'seven':
     case 'pureSeven':
-      return jadeLotus(art, p, id === 'seven');
+      return jadeLotus(art, p);
     case 'ready':
     case 'readyHu':
     case 'breakBell':
       return bell(art, p, id === 'breakBell');
-    case 'dragon':
-      return chasingDragon(art, p);
-    case 'earthDragon':
-      return { update: earthMask(art, p) };
-    case 'pureDragon':
-    case 'pureEarth':
-      return jadeDragon(art, p, id === 'pureEarth');
-    case 'sky':
-      return palace(art, p);
-    case 'earth':
-      return landscape(art, p);
   }
 }

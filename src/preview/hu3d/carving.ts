@@ -26,8 +26,16 @@ export function finish(shadow: number, mid: number, highlight: number, gloss = 1
       varying vec2 vUv;
       void main(){
         vUv = uv;
-        N = normalMatrix * normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+        vec4 point = vec4(position, 1.);
+        vec3 direction = normal;
+        #ifdef USE_INSTANCING
+          point = instanceMatrix * point;
+          mat3 axes = mat3(instanceMatrix);
+          vec3 lengths = vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]));
+          direction = axes * (normal / max(lengths, vec3(1e-9)));
+        #endif
+        N = normalMatrix * direction;
+        gl_Position = projectionMatrix * modelViewMatrix * point;
       }`,
     fragmentShader: `
       varying vec3 N;

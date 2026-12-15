@@ -1,20 +1,19 @@
 import * as T from 'three';
 import type { Hu3DMaterials } from './materials';
 import { group, palette, smooth, tau } from './carving';
-import { buildBigHand, seatCues, titles, type BigHandCueId } from './bigHandEffects';
+import { buildBigHand, seatCues, titles, type ReliefHand } from './bigHandEffects';
 import { TILE_H, TILE_D, type RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { SELF_HAND_RADIUS, OPPONENT_HAND_RADIUS } from '../../world/TableLayoutEngine';
 import type { Card } from '@engine/types/card';
 
-const local = (id: BigHandCueId) => id === 'ready' || Object.hasOwn(seatCues, id);
-const cool = (id: BigHandCueId) =>
+const local = (id: ReliefHand) => id === 'ready' || Object.hasOwn(seatCues, id);
+const cool = (id: ReliefHand) =>
   id.startsWith('pure') ||
   id === 'ready' ||
   id === 'readyHu' ||
-  id === 'breakBell' ||
-  id === 'earth';
+  id === 'breakBell';
 
-function inscription(text: string, jade: boolean, small: boolean) {
+export function inscription(text: string, jade: boolean, small: boolean) {
   const canvas = document.createElement('canvas');
   canvas.width = 1280;
   canvas.height = 224;
@@ -70,18 +69,15 @@ function inscription(text: string, jade: boolean, small: boolean) {
   return title;
 }
 
-function backdrop(id: BigHandCueId) {
+function backdrop(id: ReliefHand) {
   // The vignette and light shafts sit behind the relief, with the table
   // showing through at the perimeter.
-  const tint =
-    id === 'seven' ? 0xd62362 : cool(id) ? 0x087e78 : id === 'earthDragon' ? 0xc72d0a : 0xba5211;
+  const tint = cool(id) ? 0x087e78 : 0xba5211;
   const mat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     defines: {
-      EARTH: Number(id === 'earthDragon' || id === 'pureEarth'),
       LOCAL: Number(local(id)),
-      JADE: Number(id === 'pureEarth'),
     },
     uniforms: { time: { value: 0 }, fade: { value: 0 }, tint: { value: new T.Color(tint) } },
     vertexShader: `
@@ -103,23 +99,6 @@ function backdrop(id: BigHandCueId) {
         float glow = exp(-r*r*.195) + .37*exp(-pow(abs(r-2.18),2.)*2.);
         vec3 c = vec3(.001,.002,.0025)+tint*glow*(.25+ray*.47);
         c += tint * .22 * exp(-abs(r-2.58)*9.);
-        #if EARTH
-          // Two ranges rise at slightly different speeds. Only the upper
-          // edges catch the amber light, leaving the title in shadow.
-          for(int i=0; i<2; ++i){
-            float layer = float(i);
-            float x = p.x*(1.+.32*layer)+layer*4.7+time*(.45-.7*layer);
-            float peak = .38*sin(x*2.1)+.16*cos(x*5.3)+.065*sin(x*14.)+.026*sin(x*39.);
-            float h = p.y+1.82+layer*.62-peak-.28*abs(p.x)+1.8*(1.-smoothstep(.03,.35+layer*.09,time));
-            float haze = (1.-smoothstep(3.,5.9,r))*smoothstep(.3,1.95,abs(p.x));
-            vec3 rock = mix(vec3(.013,.003,.004),vec3(.28,.038,.007),exp(-abs(h)*2.4));
-            rock += vec3(.88,.27,.036) * exp(-abs(h)*32.);
-            #if JADE
-              rock = rock.brg*vec3(1.,.92,2.) + vec3(.0,.0,rock.r*.69);
-            #endif
-            c = mix(c,rock,haze*(1.-smoothstep(0.,.042,h)));
-          }
-        #endif
         float opacity = .51+.49*(1.-smoothstep(2.9,6.,r));
         #if LOCAL
           opacity = .93*(1.-smoothstep(1.59,4.24,r));
@@ -138,7 +117,7 @@ function backdrop(id: BigHandCueId) {
   return mesh;
 }
 
-function aureole(parent: T.Group, id: BigHandCueId) {
+function aureole(parent: T.Group, id: ReliefHand) {
   const jade = cool(id);
   const wheel = group(parent, 0, 0.42, -1.45);
   const mat = new T.LineBasicMaterial({
@@ -152,7 +131,7 @@ function aureole(parent: T.Group, id: BigHandCueId) {
   function point(r: number, a: number) {
     vertices.push(r * Math.cos(a), r * Math.sin(a), 0);
   }
-  const lotus = id === 'pureSeven' || id === 'seven';
+  const lotus = id === 'pureSeven';
   if (lotus) {
     // Fourteen lobes in two staggered rows track the seven pairs of buds.
     for (let i = 0; i < 14; i++) {
@@ -201,7 +180,7 @@ function aureole(parent: T.Group, id: BigHandCueId) {
   };
 }
 
-function motes(parent: T.Group, mats: Hu3DMaterials, id: BigHandCueId) {
+function motes(parent: T.Group, mats: Hu3DMaterials, id: ReliefHand) {
   const jade = cool(id);
   const small = local(id);
   const count = small ? 52 : 168;
@@ -241,23 +220,9 @@ function motes(parent: T.Group, mats: Hu3DMaterials, id: BigHandCueId) {
   dust.frustumCulled = false;
   dust.renderOrder = 9;
   parent.add(dust);
-  return (t: number, fade: number, target: T.Vector3) => {
+  return (t: number, fade: number) => {
     const burst = smooth(t, 0.26, 0.57);
     for (let i = 0; i < count; i++) {
-      if ((id === 'dragon' || id === 'pureDragon') && i < 42) {
-        // Seven pairs, each trailed by two sparks, sweep into the pearl.
-        const pair = Math.floor(i / 6);
-        const u = smooth(t - 0.009 * (i % 3), 0.025 * pair, 0.34 + 0.022 * pair);
-        const theta = (pair * tau) / 7 + (i % 2 ? 0.06 : -0.06) + u * 3;
-        const r = (1 - u) * 3.47;
-        pos.setXYZ(
-          i,
-          r * Math.cos(theta) + (id === 'pureDragon' ? -1 : 1) * target.x * u,
-          r * Math.sin(theta) + 0.42 + target.y * u,
-          0.82,
-        );
-        continue;
-      }
       const a = i * 2.39996 + t * (0.16 + (i % 7) * 0.071);
       const r = small
         ? 1.8 + (i % 13) * 0.137 + burst * 0.22
@@ -271,31 +236,27 @@ function motes(parent: T.Group, mats: Hu3DMaterials, id: BigHandCueId) {
         Math.sin(i * 48 + t * 8) * 1.37,
       );
     }
-    if (id === 'dragon' || id === 'pureDragon') {
-      const first = 6 * Math.min(7, Math.max(0, Math.ceil((t - 0.36) / 0.022)));
-      geo.setDrawRange(first, count - first);
-    }
     pos.needsUpdate = true;
     mat.uniforms.fade.value = fade;
     mat.uniforms.time.value = t;
   };
 }
 
-function seatAura(root: T.Group, id: BigHandCueId, mats: Hu3DMaterials) {
+function seatAura(root: T.Group, id: ReliefHand, mats: Hu3DMaterials) {
   const stage = backdrop(id);
   root.add(stage);
   const wheel = aureole(root, id);
   const particles = motes(root, mats, id);
-  return (t: number, fade: number, target: T.Vector3) => {
+  return (t: number, fade: number) => {
     stage.material.uniforms.fade.value = fade;
     stage.material.uniforms.time.value = t;
     wheel(t, fade);
-    particles(t, fade, target);
+    particles(t, fade);
   };
 }
 
 function createScene(
-  id: BigHandCueId,
+  id: ReliefHand,
   mats: Hu3DMaterials,
   p: ReturnType<typeof palette>,
   tiles: RoundedTileFactory,
@@ -319,7 +280,7 @@ function createScene(
     }),
   );
   light.renderOrder = 10;
-  const emitter = rig.pearl ?? rig.center ?? art;
+  const emitter = rig.center ?? art;
   emitter.add(light);
   light.position.z = emitter === art ? -1.5 : 0.32;
   light.scale.setScalar(emitter === art ? 6 : 1.8);
@@ -355,11 +316,11 @@ function createScene(
         departureLight.material.opacity =
           strength *
           (0.51 + 0.13 * Math.sin(t * 24) + 0.48 * Math.sin(Math.PI * smooth(t, 0.16, 0.32)));
-        departAura(t * 1.9, strength, art.position);
+        departAura(t * 1.9, strength);
       }
       art.scale.setScalar((rig.origin ? 1 : smooth(t, 0, 0.18)) * exit);
       art.rotation.z = (jade ? 1 : 0.26) * (1 - exit);
-      art.position.y = 0.42 - (id === 'earthDragon' || id === 'pureEarth' ? 1.6 : 0) * (1 - exit);
+      art.position.y = 0.42;
       if (declaration) {
         // 从屏幕上沿入场，落稳后摇铃。光环和题字留在报听者面前。
         const descent = 1 - smooth(t, -0.1, 0.67);
@@ -370,7 +331,7 @@ function createScene(
         art.rotation.z = 0.065 * Math.sin(t * 9) * descent;
         rig.update(swing * 1.94, card);
       } else rig.update(t, card);
-      aura(t, fade, emitter.position);
+      aura(t, fade);
       light.material.opacity = fade * (0.51 + 0.13 * Math.sin(t * 24));
       if (rig.origin) light.material.opacity += 0.47 * Math.sin(Math.PI * smooth(t, 0.665, 0.817));
       title.material.opacity = declaration
@@ -425,10 +386,10 @@ export function createFeaturedHu(
     );
     return scale;
   }
-  const scenes = new Map<BigHandCueId, ReturnType<typeof createScene>>();
+  const scenes = new Map<ReliefHand, ReturnType<typeof createScene>>();
   return {
     root,
-    update(id: BigHandCueId, t: number, actor: number, source: number, card: Card) {
+    update(id: ReliefHand, t: number, actor: number, source: number, card: Card) {
       let scene = scenes.get(id);
       if (!scene) {
         scene = createScene(id, mats, p, tiles);

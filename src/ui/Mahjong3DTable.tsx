@@ -970,7 +970,7 @@ export default function Mahjong3DTable() {
           settingsOpen={openPopup === 'settings'}
           shuffling={shuffling}
           dianPaoWinners={dianPaoWinners}
-          fullJiSeats={settlementVisuals.fullJiSeats}
+          chickenVisuals={settlementVisuals}
           activeKong={state.activeKong}
           effect={state.gameEffects[0]}
           selfPlayerId={state.selfPlayerId}

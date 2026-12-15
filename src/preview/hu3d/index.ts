@@ -3,10 +3,12 @@ import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { Hu3DMaterials } from './materials';
 import type { RobFlight } from './robWind';
+import { createUnluckyJi } from './unluckyJi';
 import { createFullJi } from './fullJi';
 import { createFeaturedHu } from './featuredHu';
 import { CinematicStage } from './cinematicStage';
-import { titles, isBigHand, type BigHandCueId } from './bigHandEffects';
+import { createWorldHands } from './worldHands';
+import { titles, isWorldHand, isBigHand, type BigHandCueId } from './bigHandEffects';
 import { SPECIAL_HU_META, createSpecialHuEffects, type SpecialHuCueId } from './specialHuEffects';
 import { CHICKEN_META, createChickenEffects, type ChickenCueId } from './chickenEffects';
 
@@ -22,16 +24,22 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
   const group = new T.Group();
   const materials = new Hu3DMaterials();
   const featured = createFeaturedHu(camera, materials, tileFactory);
+  const world = createWorldHands(camera);
   const stage = new CinematicStage(materials);
   const specialHus = createSpecialHuEffects(materials, tileFactory, camera);
   const chickens = createChickenEffects(materials, tileFactory);
+  const unluckyJi = createUnluckyJi(materials, tileFactory, camera);
   const fullJi = createFullJi(materials, tileFactory, camera);
 
-  group.add(featured.root, specialHus.root, chickens.root, stage.group);
+  group.add(world.root, featured.root, specialHus.root, chickens.root, stage.group);
 
   return {
     group,
     fullJi,
+    unluckyJi,
+    render(renderer: T.WebGLRenderer, scene: T.Scene) {
+      world.render(renderer, scene, group);
+    },
     get stageLit() {
       return group.visible && stage.group.visible;
     },
@@ -40,6 +48,13 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       group.visible = active;
       if (!active) return 0;
 
+      if (isWorldHand(id)) {
+        world.root.visible = true;
+        featured.root.visible = stage.group.visible = specialHus.root.visible = chickens.root.visible = false;
+        world.update(id, t, actor);
+        return 0;
+      }
+      world.root.visible = false;
       if (isBigHand(id)) {
         featured.root.visible = true;
         stage.group.visible = false;
@@ -80,10 +95,12 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       });
     },
     dispose() {
+      world.dispose();
       featured.dispose();
       specialHus.dispose();
       chickens.dispose();
       fullJi.dispose();
+      unluckyJi.dispose();
       stage.dispose();
       materials.dispose();
     },

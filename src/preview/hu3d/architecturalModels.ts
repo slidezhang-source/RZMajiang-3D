@@ -1,382 +1,225 @@
 import * as T from 'three';
+import { heavenClouds } from './heavenClouds';
 import { ParametricGeometry } from 'three/examples/jsm/geometries/ParametricGeometry.js';
 import { Carving, finish, group, smooth, type Palette } from './carving';
-import { cloud } from './ornaments';
 
-function sunrise(parent: T.Group, p: Palette, x: number, y: number, r: number) {
-  const sun = group(parent, x, y, -1.04);
-  const c = new Carving();
-  c.oval(p.fire, [0, 0, 0], [r, r, 0.13]);
-  for (const rr of [r + 0.082, r + 0.17]) c.ring(p.ivory, rr, 0.013);
-  c.mount(sun);
-  return sun;
-}
+const { sin, cos, PI } = Math;
 
-// A roof course, its raised hip, gold ribs and finials all use the same slope.
-function pavilion(p: Palette) {
-  const hall = new T.Group();
+// 四坡歇山顶。檐口和瓦垄共用曲面采样，飞檐末梢顺着屋角上翘。
+function hall(p: Palette) {
+  const root = new T.Group();
   const c = new Carving();
-  function roof(u: number, v: number, out: T.Vector3) {
-    const x = 2 * u - 1;
-    const eave = Math.pow(Math.abs(x), 4) * (0.15 + 0.19 * v);
-    out.set(x * (0.64 + 1.12 * v), 0.6 + 0.69 * (1 - v) ** 2 + eave, 0.06 + 0.75 * v);
+  const porcelain = finish(0x5a7180, 0xf1f0e3, 0xffffff, 0.55);
+  const wall = finish(0x5a0d16, 0xe33822, 0xff935c, 0.44);
+  const windowMat = finish(0x81220a, 0xffad42, 0xffedaf);
+  function box(mat: T.Material, x: number, y: number, z: number, w: number, h: number, d: number) {
+    c.add(mat, new T.BoxGeometry(w, h, d).translate(x, y, z));
   }
-  c.add(p.deepJade, new ParametricGeometry(roof, 52, 18));
-  for (const v of [0, 0.9, 1]) {
-    c.line(
-      v === 0.9 ? p.gold : p.ivory,
-      Array.from({ length: 25 }, (_, j) => {
-        const point = new T.Vector3();
-        roof(j / 24, v, point);
-        return [point.x, point.y, point.z + 0.026, v === 0.9 ? 0.022 : 0.044];
-      }),
-    );
-  }
-  for (let i = 0; i <= 20; i++) {
-    c.line(
-      i % 5 ? p.jade : p.gold,
-      Array.from({ length: 7 }, (_, j) => {
-        const pt = new T.Vector3();
-        roof(i / 20, j / 6, pt);
-        return [pt.x, pt.y, pt.z + 0.017, i % 5 ? 0.017 : 0.031];
-      }),
-    );
-  }
-  const beam = (m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number) => {
-    c.add(m, new T.BoxGeometry(w, h, d).translate(x, y, z));
-  };
-  beam(p.ink, 0, 0.16, 0, 2.26, 0.92, 0.6);
-  beam(p.red, 0, 0.53, 0.47, 2.88, 0.16, 0.31);
-  beam(p.gold, 0, 0.41, 0.59, 2.54, 0.053, 0.16);
-  beam(p.bronze, 0, -0.37, 0.19, 2.92, 0.17, 0.99);
-  beam(p.ivory, 0, -0.45, 0.23, 3, 0.06, 0.99);
-  for (const s of [-1, 1]) {
-    c.line(p.gold, [
-      [s * 1.31, 0.66, 0.79, 0.031],
-      [s * 1.77, 0.94, 0.79, 0.056],
-      [s * 1.88, 1.19, 0.7, 0],
-    ]);
-    c.line(p.gold, [
-      [s * 0.44, 1.34, 0.1, 0.029],
-      [s * 0.72, 1.49, 0.1, 0.065],
-      [s * 0.81, 1.68, 0.1, 0],
-    ]);
-    for (const x of [0.32, 0.82, 1.13]) {
-      beam(p.red, s * x, 0.08, 0.51, 0.112, 0.81, 0.19);
-      for (const y of [-0.28, 0.36]) beam(p.gold, s * x, y, 0.51, 0.16, 0.069, 0.22);
+  function roof(y: number, size: number) {
+    for (let side = 0; side < 4; side++) {
+      const end = side % 2 === 1;
+      const span = end ? 1.34 : 2.43,
+        depth = end ? 2.43 : 1.34;
+      const angle = (side * PI) / 2;
+      function sample(u: number, v: number, out: T.Vector3) {
+        const f = 2 * u - 1;
+        const x = f * T.MathUtils.lerp(end ? 0 : 1.18, span, v);
+        const z = T.MathUtils.lerp(end ? 1.18 : 0, depth, v);
+        const h = 1.02 * (1 - v) ** 2 + 0.19 * (1 - v) + 0.44 * f ** 6 * v ** 2;
+        out.set(x * size, y + h * size, z * size).applyAxisAngle(T.Object3D.DEFAULT_UP, angle);
+      }
+      c.add(porcelain, new ParametricGeometry(sample, 44, 14));
+      function rail(u: number, v: number, r: number): [number, number, number, number] {
+        const out = new T.Vector3();
+        sample(u, v, out);
+        return [out.x, out.y, out.z, r * size];
+      }
+      for (let i = 0; i <= (end ? 20 : 36); i++) {
+        const u = i / (end ? 20 : 36);
+        c.line(
+          i === 0 ? p.gold : p.pearl,
+          Array.from({ length: 6 }, (_, j) => rail(u, j / 5, i === 0 ? 0.064 : 0.024)),
+        );
+      }
+      c.line(
+        p.gold,
+        Array.from({ length: 17 }, (_, i) => rail(i / 16, 1, 0.057)),
+      );
+      const [x, h, z] = rail(0, 1, 0);
+      c.oval(p.gold, [x, h - 0.2 * size, z], [0.059, 0.16, 0.059]);
+      c.oval(p.ruby, [x, h - 0.33 * size, z], [0.044, 0.074, 0.044]);
     }
-    for (const x of [0.055, 0.18, 0.443, 0.563, 0.683, 0.974]) {
-      beam(p.fire, x * s, 0.05, 0.355, 0.085, 0.53, 0.065);
+    const top = y + 1.21 * size;
+    for (let i = -3; i <= 3; i++) {
+      const x = i * 0.305 * size;
+      c.oval(p.gold, [x, top + 0.081, 0], [0.04, 0.093, 0.04]);
     }
-    c.oval(p.ruby, [s * 1.37, 0.37, 0.67], [0.105, 0.134, 0.1]);
-    c.line(p.gold, [
-      [s * 1.37, 0.32, 0.67, 0.024],
-      [s * 1.37, 0.04, 0.67, 0.015],
-    ]);
+    for (const side of [-1, 1]) {
+      // 檐角悬铃，窗下鎏金回纹。
+      const x = side * 2.43 * size,
+        z = 1.34 * size;
+      const tip = y + 0.44 * size;
+      c.line(p.gold, [
+        [x, tip, z, 0.019],
+        [x, tip - 0.42, z, 0.013],
+      ]);
+      c.add(p.gold, new T.CylinderGeometry(0.04, 0.092, 0.124, 10).translate(x, tip - 0.39, z));
+      c.oval(p.ruby, [x, tip - 0.514, z], [0.023, 0.074, 0.023]);
+    }
+    box(p.gold, 0, top, 0, 2.51 * size, 0.13, 0.14);
+    for (const side of [-1, 1])
+      c.line(p.gold, [
+        [side * size, top, 0, 0.085],
+        [1.29 * side * size, top + 0.055, 0, 0.12],
+        [1.48 * side * size, top + 0.28, 0, 0],
+      ]);
   }
-  beam(p.bronze, 0, 0.09, 0.41, 2.18, 0.046, 0.028);
-  for (let i = -6; i <= 6; i++) {
-    beam(p.ivory, i * 0.222, -0.245, 0.7, 0.035, 0.255, 0.032);
+  for (let i = 0; i < 3; i++)
+    box(i === 1 ? p.gold : porcelain, 0, 0.1 + i * 0.15, 0, 4.42 - 0.18 * i, 0.17, 2.54 - 0.16 * i);
+  for (let i = 0; i < 6; i++)
+    box(porcelain, 0, 0.035 + i * 0.073, 1.9 - i * 0.14, 1.58, 0.083, 0.28);
+  for (let tier = 0; tier < 2; tier++) {
+    const k = tier ? 0.72 : 1,
+      base = tier ? 2.36 : 0.42,
+      h = tier ? 1.05 : 1.4;
+    box(wall, 0, base + h / 2, 0, 3.56 * k, h, 1.64 * k);
+    for (const side of [-1, 1]) {
+      for (let i = -2; i <= 2; i++) {
+        const x = i * 0.66 * k;
+        box(p.ink, x, base + h * 0.49, side * 0.84 * k, 0.55 * k, h * 0.88, 0.055);
+        box(windowMat, x, base + h * 0.57, side * 0.88 * k, 0.44 * k, h * 0.58, 0.04);
+        for (let j = -1; j <= 1; j++) {
+          box(wall, x + j * 0.11 * k, base + h * 0.57, side * 0.92 * k, 0.027, h * 0.61, 0.04);
+          box(wall, x, base + h * (0.57 + j * 0.15), side * 0.92 * k, 0.47 * k, 0.026, 0.041);
+        }
+      }
+      for (let i = -2; i <= 2; i++) {
+        box(p.gold, i * 0.66 * k, base + h * 0.25, side * 0.92 * k, 0.49 * k, 0.034, 0.034);
+        for (const dx of [-1, 1])
+          box(
+            p.gold,
+            (i * 0.66 + dx * 0.23) * k,
+            base + h * 0.57,
+            side * 0.92 * k,
+            0.018,
+            h * 0.66,
+            0.032,
+          );
+        box(p.gold, i * 0.66 * k, base + h * 0.13, side * 0.92 * k, 0.24 * k, 0.025, 0.03);
+      }
+      for (let i = 0; i <= 5; i++) {
+        const x = (i - 2.5) * 0.69 * k,
+          z = side * k;
+        c.add(
+          wall,
+          new T.CylinderGeometry(0.086 * k, 0.102 * k, h, 12).translate(x, base + h / 2, z),
+        );
+        for (const dy of [0.08, h - 0.19, h - 0.05])
+          box(p.gold, x, base + dy, z, 0.21 * k, 0.063, 0.21 * k);
+        box(p.deepJade, x, base + h - 0.11, z, 0.32 * k, 0.11, 0.32 * k);
+      }
+    }
+    box(p.red, 0, base + h, 0, 4.14 * k, 0.17, 2.16 * k);
+    box(p.gold, 0, base + h + 0.11, 0, 4.14 * k, 0.07, 2.16 * k);
+    roof(base + h + 0.16, tier ? 0.84 : 1);
   }
-  beam(p.gold, 0, -0.16, 0.7, 2.7, 0.034, 0.034);
-  c.mount(hall);
-  return hall;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const x = side * (0.88 + i * 0.38);
+      box(porcelain, x, 0.65, 1.06, 0.09, 0.51, 0.09);
+      c.oval(p.gold, [x, 0.92, 1.06], [0.07, 0.075, 0.07]);
+    }
+    box(porcelain, side * 1.45, 0.8, 1.06, 1.2, 0.059, 0.075);
+    c.oval(p.ruby, [side * 1.38, 1.51, 1.13], [0.14, 0.21, 0.14]);
+    c.oval(p.gold, [side * 1.38, 1.29, 1.13], [0.045, 0.085, 0.045]);
+  }
+  c.mount(root);
+  return root;
 }
 
 export function palace(root: T.Group, p: Palette) {
-  const sun = sunrise(root, p, 0, 1.24, 1.45);
-  const temple = group(root, 0, -0.19);
-  const main = pavilion(p);
-  const towers = [
-    [-1.93, -0.85, -0.46, 0.58],
-    [1.93, -0.85, -0.46, 0.58],
-    [0, -0.69, 0.04, 1.08],
-    [0, 0.47, 0.15, 0.87],
-  ].map(([x, y, z, k]) => {
-    const node = main.clone();
-    node.position.set(x, y, z);
-    temple.add(node);
-    return { node, k, y };
+  const main = hall(p);
+  const halls = [
+    [0, -0.75, 1.25],
+    [-5.13, -1.55, 0.7],
+    [5.13, -1.55, 0.7],
+    [-3.7, 1.75, 0.43],
+    [3.7, 1.75, 0.43],
+  ].map(([x, z, size], i) => {
+    const node = i ? main.clone() : main;
+    node.position.set(x, 0, z);
+    node.rotation.y = -x * 0.066;
+    root.add(node);
+    return { node, size };
   });
-  const c = new Carving();
-  const stairs = group(temple, 0, -1.23, 0.74);
-  for (let i = 0; i < 8; i++) {
-    c.add(
-      i % 2 ? p.ivory : p.gold,
-      new T.BoxGeometry(0.66 + i * 0.103, 0.084, 0.11).translate(0, -i * 0.075, i * 0.068),
-    );
-  }
-  for (const s of [-1, 1])
-    c.line(p.ivory, [
-      [s * 0.39, 0.06, 0, 0.064],
-      [s * 0.84, -0.54, 0.53, 0.093],
-    ]);
-  c.mount(stairs);
-  const spire = group(temple, 0, 1.62, 0.28);
-  c.line(p.gold, [
-    [0, 0, 0, 0.122],
-    [0, 0.4, 0, 0.074],
-    [0, 0.91, 0, 0],
-  ]);
-  c.oval(p.fire, [0, 0.45, 0], [0.161, 0.161, 0.14]);
-  c.mount(spire);
-  const clouds = [
-    cloud(root, p, -1.68, -1.59, 1.1, 1.09),
-    cloud(root, p, 1.57, -1.74, 1.2, -1.24),
-    cloud(root, p, 0, -2.17, 1.18, 0.97),
-    cloud(root, p, -1.61, 1.27, -0.61, -0.73),
-    cloud(root, p, 1.99, 0.83, -0.53, 0.78),
-  ];
-  const doors = group(temple, 0, -0.63, 0.49);
-  c.oval(p.fire, [0, 0, 0], [0.34, 0.38, 0.01]);
-  c.mount(doors);
-  return {
-    center: doors,
-    update(t: number) {
-      const rise = smooth(t, 0.055, 0.4);
-      sun.position.y = -0.85 + 2.09 * smooth(t, 0, 0.46);
-      sun.scale.setScalar(0.47 + 0.53 * rise);
-      temple.position.y = -0.19 + 0.068 * Math.sin(t * 11);
-      temple.rotation.y = Math.sin(t * 7) * 0.11;
-      towers.forEach(({ node, k, y }, i) => {
-        const start = i < 2 ? 0.16 : i === 2 ? 0.05 : 0.14;
-        const on = smooth(t, start, start + 0.265);
-        node.position.y = y - 1.06 * (1 - on);
-        node.scale.set(k * on, k * on, k);
-      });
-      stairs.scale.setScalar(rise);
-      spire.scale.setScalar(smooth(t, 0.33, 0.53));
-      doors.scale.setScalar(0.64 * smooth(t, 0.34, 0.54));
-      clouds.forEach(
-        (w, i) =>
-          (w.position.x =
-            [-1.68, 1.57, 0, -1.61, 1.99][i] +
-            0.24 * Math.sin(t * 8 + i) +
-            Math.sign(w.scale.x) * (1 - rise) * 1.73),
-      );
-    },
-  };
-}
-
-function peaks(parent: T.Group, layer: number, p: Palette) {
-  const bank = group(parent, 0, -1.34 - layer * 0.21, -0.68 + layer * 0.42);
-  const rock = finish(
-    [0x15454b, 0x02303f, 0x001b2c][layer],
-    [0x88edce, 0x1dbfa3, 0x058c83][layer],
-    0xbeffda,
-    0.26,
-    `
-    float t=vUv.y;
-    float x=vUv.x;
-    float ridge = .44+.17*sin(31.*x+2.*t)+.085*sin(61.*x-t)+.035*sin(206.*x+sin(t*7.));
-    float lit = smoothstep(.18,.95,t)*(.55+.56*ridge);
-    c = mix(dark,body,lit)*.86 + c*.14;
-    c += light*.14*pow(t,6.);
-    c += vec3(.074,.18,.14)*exp(-t*6.);
-    c *= .968+.032*fract(sin(dot(vUv,vec2(1354.7,728.9)))*1423.3);
-  `,
-  );
-  function slope(u: number, v: number, out: T.Vector3) {
-    const x = (u - 0.5) * 6.62;
-    const h = [3.97, 3.5, 2.85][layer];
-    const ridge = [-1.02, 1.49, -1.91][layer];
-    const major = Math.exp(-((x - ridge) ** 2) * 1.15);
-    const minor = Math.exp(-((x + ridge * 1.24) ** 2) * 1.25);
-    const k = x * 3.7 + layer * 9;
-    const wave =
-      0.22 * Math.cos(k) +
-      0.14 * Math.cos(2.46 * k) +
-      0.072 * Math.sin(4.3 * k) +
-      0.052 * Math.sin(10 * k);
-    const width = Math.max(0, 1 - (x / 3.31) ** 6);
-    const peak = (h * (0.21 + 0.67 * major + 0.43 * minor) + wave) * width;
-    const ribs =
-      0.094 * Math.sin(k * 1.9 + v) + 0.018 * Math.cos(k * 5.1 - v) + 0.008 * Math.cos(k * 12);
-    out.set(
-      x + (0.086 * Math.sin(4 * v + k * 0.55) + 0.14 * Math.sin(k)) * (1 - v),
-      peak * v,
-      (ribs + 0.55 * (1 - v)) * width,
-    );
-  }
-  const c = new Carving();
-  c.add(rock, new ParametricGeometry(slope, 256, 24));
-  c.line(
-    layer === 0 ? p.ivory : p.gold,
-    Array.from({ length: 193 }, (_, i) => {
-      const v = new T.Vector3();
-      slope(i / 192, 1, v);
-      return [v.x, v.y, v.z + 0.014, 0.012];
-    }),
-  );
-  c.mount(bank);
-  return bank;
-}
-
-export function landscape(root: T.Group, p: Palette) {
-  const sun = sunrise(root, p, 0.86, 1.53, 0.76);
-  const ridges = [0, 1, 2].map((i) => peaks(root, i, p));
-  const clouds = [
-    cloud(root, p, -1.55, 0.96, 0.32, 0.84),
-    cloud(root, p, 1.57, -0.39, 0.74, -0.95),
-    cloud(root, p, -0.48, -0.79, 0.78, 0.78),
-    cloud(root, p, 1.93, 1.37, -0.52, 0.59),
-  ];
-  const c = new Carving();
-  const lake = group(root, 0, -1.73, 0.91);
-  const water = finish(
-    0x001a2b,
-    0x089e95,
-    0x94efd9,
-    0.4,
-    `
-    float x=vUv.x;
-    float y=vUv.y;
-    float wave = .5+.5*cos(y*95.+sin(19.*x)*1.5);
-    float refl = exp(-abs(x-.65+.035*sin(57.*y))*21.);
-    c=mix(dark,body,.12+.58*y+.12*wave);
-    c+=vec3(.96,.61,.178)*refl*wave*wave;
-    c+=vec3(.21,.46,.42)*pow(y,14.);
-  `,
-  );
-  c.add(
-    water,
-    new ParametricGeometry(
-      (u, v, pt) => {
-        const width = 3.1 * Math.sqrt(Math.sin(Math.PI * Math.pow(v, 0.78)));
-        pt.set((2 * u - 1) * width, v * 1.31 - 0.66, 0.03 * v);
-      },
-      64,
-      48,
-    ),
-  );
-  for (let i = 0; i < 38; i++) {
-    const x = 2.56 * Math.sin(i * 8.74) * Math.sin((Math.PI * i) / 38);
-    const y = 0.58 - i * 0.031;
-    const w = 0.13 + 0.32 * (0.5 + 0.5 * Math.cos(i * 5));
-    c.line(i % 3 ? p.celadon : p.gold, [
-      [x - w, y, 0.09, 0],
-      [x, y, 0.09, 0.013],
-      [x + w, y, 0.09, 0],
-    ]);
-  }
-  c.mount(lake);
-  // A dark shore and wind-bent pines frame the boat in the foreground.
-  for (const side of [-1, 1]) {
-    const shore = group(lake, side * 2.13, 0.18, 0.16);
-    shore.scale.set(side, side < 0 ? 1 : 0.74, 1);
-    c.line(p.deepJade, [
-      [-1.04, -0.18, 0, 0],
-      [-0.49, -0.046, 0, 0.112],
-      [0.03, 0.024, 0, 0.19],
-      [0.44, -0.03, 0, 0.16],
-      [0.86, -0.19, 0, 0],
-    ]);
-    c.line(p.gold, [
-      [-0.96, -0.187, 0.18, 0],
-      [0.09, -0.151, 0.19, 0.021],
-      [0.86, -0.19, 0.16, 0],
-    ]);
-    c.line(p.ink, [
-      [0.28, 0.08, 0, 0.087],
-      [0.11, 0.47, 0, 0.068],
-      [0.21, 0.87, 0, 0.056],
-      [-0.035, 1.15, 0, 0.035],
-      [-0.047, 1.4, 0, 0],
-    ]);
-    for (const [x, y, w] of [
-      [-0.37, 0.67, 0.44],
-      [0.58, 0.92, 0.41],
-      [-0.28, 1.04, 0.37],
-      [0.086, 1.39, 0.43],
-    ]) {
-      c.line(p.ink, [
-        [0.16, y - 0.34, 0, 0.032],
-        [x, y, 0, 0.023],
-      ]);
-      for (let j = 0; j < 5; j++) {
-        c.oval(
-          j % 2 ? p.deepJade : p.ink,
-          [x + (j - 2) * w * 0.34, y + 0.09 * Math.sin(j * 2), 0.05 + j * 0.018],
-          [w * 0.54, 0.084, 0.084],
-          0.05,
-        );
-      }
-      c.line(p.gold, [
-        [x - w, y + 0.08, 0.14, 0],
-        [x - 0.03, y + 0.15, 0.16, 0.015],
-        [x + w, y + 0.075, 0.14, 0],
-      ]);
+  const clouds = heavenClouds(root);
+  const bridge = group(root);
+  const stone = finish(0x58628a, 0xffedd6, 0xfffef9);
+  const amber = new T.MeshBasicMaterial({ color: 0xffef9b });
+  const steps = new Carving();
+  for (let i = 0; i < 24; i++) {
+    const z = 1.26 + i * 0.287;
+    const y = 1.06 - i * 0.099;
+    steps.add(stone, new T.BoxGeometry(2.46, 0.21, 0.32).translate(0, y, z));
+    if (i % 3 === 0)
+      steps.add(p.gold, new T.BoxGeometry(2.44, 0.02, 0.02).translate(0, y + 0.096, z + 0.16));
+    if (i % 3) continue;
+    for (const side of [-1, 1]) {
+      const x = side * 1.16;
+      steps.add(stone, new T.CylinderGeometry(0.067, 0.094, 0.74, 10).translate(x, y + 0.29, z));
+      steps.oval(p.gold, [x, y + 0.67, z], [0.104, 0.081, 0.104]);
+      steps.oval(amber, [x, y + 0.79, z], [0.081, 0.127, 0.081]);
+      if (i < 21)
+        for (const dy of [0.23, 0.53]) {
+          steps.add(
+            stone,
+            new T.BoxGeometry(0.069, 0.071, 0.917)
+              .rotateX(0.332)
+              .translate(x, y + dy - 0.148, z + 0.43),
+          );
+        }
     }
-    c.mount(shore);
   }
-  const boat = group(root, 0, -1.64, 1.23);
-  c.line(p.bronze, [
-    [-0.87, 0.15, 0, 0],
-    [-0.52, -0.065, 0, 0.07],
-    [0.43, -0.062, 0, 0.08],
-    [0.85, 0.11, 0, 0],
-  ]);
-  c.line(p.gold, [
-    [-0.86, 0.15, 0.03, 0],
-    [-0.47, 0.02, 0.03, 0.028],
-    [0.53, 0.02, 0.03, 0.028],
-    [0.87, 0.12, 0.03, 0],
-  ]);
-  c.line(p.gold, [
-    [0.14, -0.05, 0, 0.027],
-    [0.14, 1.28, 0, 0.019],
-  ]);
-  c.line(
-    p.ivory,
-    [
-      [-0.17, 0.12, 0, 0.273],
-      [-0.21, 0.39, 0, 0.315],
-      [-0.12, 0.85, 0, 0.227],
-      [0.09, 1.28, 0, 0],
-    ],
-    0.15,
-  );
-  c.line(
-    p.gold,
-    [
-      [0.36, 0.12, 0, 0.177],
-      [0.36, 0.37, 0, 0.18],
-      [0.22, 1, 0, 0],
-    ],
-    0.21,
-  );
-  c.mount(boat);
-  const flock = group(root, 0, 1.54, 0.55);
-  for (let i = 0; i < 5; i++) {
-    const x = i * 0.33,
-      y = 0.24 * Math.sin(i * 1.23);
-    for (const s of [-1, 1])
-      c.line(p.ink, [
-        [x, y, 0, 0.024],
-        [x + s * 0.092, y + 0.114, 0, 0.025],
-        [x + s * 0.19, y + 0.102, 0, 0],
-      ]);
-  }
-  c.mount(flock);
+  steps.add(stone, new T.BoxGeometry(5.32, 1.35, 3.3).translate(0, 0.38, -0.41));
+  for (const side of [-1, 1])
+    for (let i = 0; i < 5; i++) {
+      const x = side * (1.4 + i * 0.272);
+      steps.add(p.gold, new T.BoxGeometry(0.026, 0.65, 0.03).translate(x, 0.56, 1.246));
+      steps.ring(p.gold, 0.078, 0.015, x + 0.122 * side, 0.58, 1.25);
+    }
+  steps.mount(bridge);
+  // 殿前的金尘沿螺旋上升，远近错开。
+  const dust = new T.InstancedMesh(new T.OctahedronGeometry(1), amber, 224);
+  dust.frustumCulled = false;
+  root.add(dust);
+  const mote = new T.Object3D();
   return {
-    update(t: number) {
-      const rise = smooth(t, 0.02, 0.41);
-      sun.position.y = -1.29 + 2.82 * rise;
-      lake.scale.setScalar(rise);
-      ridges.forEach((ridge, i) => {
-        ridge.scale.y = smooth(t, 0.04 + 0.07 * i, 0.36 + 0.07 * i);
-        ridge.position.x = 0.106 * (i + 1) * Math.sin(t * 5 + i);
+    dispose: clouds.dispose,
+    renderClouds: clouds.renderClouds,
+    update(seconds: number, ascent: number) {
+      clouds.update(seconds, ascent);
+      const t = smooth(seconds, 3.55, 7.03);
+      const show = smooth(t, 0.25, 0.68);
+      bridge.visible = show > 0;
+      bridge.position.y = -4.45 * (1 - show);
+      halls.forEach(({ node, size }, i) => {
+        const rise = i ? smooth(t, 0.25 + i * 0.035, 0.78 + i * 0.046) : show;
+        node.position.y = (i ? 0.11 : 1.05) - (1 - rise) * (i ? 4.3 : 4.45);
+        node.visible = rise > 0;
+        node.scale.setScalar(size);
       });
-      clouds.forEach(
-        (w, i) => (w.position.x = [-1.55, 1.57, -0.48, 1.93][i] + 0.38 * Math.sin(t * 7 + i)),
-      );
-      boat.scale.setScalar(0.85 * smooth(t, 0.26, 0.5));
-      boat.position.x = 1.44 - t * 2.68;
-      boat.position.y = -1.64 + 0.028 * Math.sin(t * 19);
-      boat.rotation.z = 0.061 * Math.sin(17 * t);
-      flock.position.x = -2.24 + t * 3.32;
-      flock.position.y = 1.75 + 0.165 * Math.sin(t * 10);
-      flock.scale.setScalar(smooth(t, 0.21, 0.41));
+      dust.visible = show > 0;
+      for (let i = 0; i < dust.count; i++) {
+        const a = i * 2.4 + seconds * 0.098;
+        const r = 2.91 + 5.33 * sin(i * 51) ** 2;
+        const u = (i * 0.618 + seconds * 0.082) % 1;
+        mote.position.set(r * cos(a), -1 + 10 * u, 3.14 + r * sin(a));
+        const size = 0.021 * show * sin(PI * u) * (0.6 + 0.48 * sin(i * 28 + seconds * 3));
+        mote.scale.set(size, size * 2.4, size);
+        mote.updateMatrix();
+        dust.setMatrixAt(i, mote.matrix);
+      }
+      dust.instanceMatrix.needsUpdate = true;
     },
   };
 }
