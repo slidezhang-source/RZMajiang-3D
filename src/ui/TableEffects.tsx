@@ -1,3 +1,4 @@
+import { worldSeconds } from '../preview/hu3d/bigHandEffects';
 import { BLOSSOM_SECONDS } from '../preview/hu3d/blossomGarden';
 import { KONG_DUEL_SECONDS } from '../world/KongBlast';
 import { STORM_SECONDS } from '../world/stormTimeline';
@@ -74,19 +75,19 @@ function resolveSettlement3DDuration(effect: GameEffect): number {
 }
 
 const PATTERN_TO_HU3D: Record<string, { cueId: Hu3DCueId; duration: number }> = {
-  da_dui_zi: { cueId: 'pairs', duration: 2600 },
-  dan_diao: { cueId: 'single', duration: 2600 },
+  da_dui_zi: { cueId: 'pairs', duration: worldSeconds.pairs * 1000 },
+  dan_diao: { cueId: 'single', duration: worldSeconds.single * 1000 },
   qing_yi_se: { cueId: 'pure', duration: 2600 },
-  qi_dui: { cueId: 'seven', duration: 2600 },
-  long_qi_dui: { cueId: 'dragon', duration: 4600 },
-  di_long: { cueId: 'earthDragon', duration: 4200 },
+  qi_dui: { cueId: 'seven', duration: worldSeconds.seven * 1000 },
+  long_qi_dui: { cueId: 'dragon', duration: worldSeconds.dragon * 1000 },
+  di_long: { cueId: 'earthDragon', duration: worldSeconds.earthDragon * 1000 },
   qing_da_dui: { cueId: 'purePairs', duration: 4600 },
   qing_dan_diao: { cueId: 'pureSingle', duration: 4600 },
   qing_qi_dui: { cueId: 'pureSeven', duration: 4600 },
-  qing_long_qi_dui: { cueId: 'pureDragon', duration: 4600 },
-  qing_di_long: { cueId: 'pureEarth', duration: 4600 },
-  tian_hu: { cueId: 'sky', duration: 4600 },
-  di_hu: { cueId: 'earth', duration: 4600 },
+  qing_long_qi_dui: { cueId: 'pureDragon', duration: worldSeconds.pureDragon * 1000 },
+  qing_di_long: { cueId: 'pureEarth', duration: worldSeconds.pureEarth * 1000 },
+  tian_hu: { cueId: 'sky', duration: worldSeconds.sky * 1000 },
+  di_hu: { cueId: 'earth', duration: worldSeconds.earth * 1000 },
   bao_ting_hu: { cueId: 'readyHu', duration: 2000 },
   sha_bao_hu: { cueId: 'breakBell', duration: 2000 },
 };

@@ -58,7 +58,7 @@ function petal(p: Palette, rose: boolean) {
 }
 
 /** 两片带缺口的荷叶托住粉莲，叶脉从叶心向波浪边缘放射。 */
-function lotusPads(root: T.Group, p: Palette) {
+export function lotusPad(p: Palette) {
   const material = finish(
     0x043934,
     0x299261,
@@ -95,25 +95,13 @@ function lotusPads(root: T.Group, p: Palette) {
     drops.oval(p.pearl, [v.x, v.y, v.z + size * 0.5], [size, size, size * 0.74]);
   }
   drops.mount(pad);
-  const pads = [pad, pad.clone()];
-  root.add(...pads);
-  return (t: number) => {
-    pads.forEach((leaf, i) => {
-      const sign = i ? 1 : -1;
-      const open = smooth(t, 0.04 + 0.06 * i, 0.36 + 0.06 * i);
-      const size = (i ? 1.03 : 1.23) * open;
-      leaf.position.set(sign * 1.79 * open, -1.28 + i * 0.32 + 0.06 * Math.sin(8 * t + i), -0.66);
-      leaf.scale.set(size, size * 0.79, size);
-      leaf.rotation.set(0.42 + 0.1 * Math.cos(9 * t + i), -sign * 0.26, sign * (0.35 * open + 0.1));
-    });
-  };
+  return pad;
 }
 
 export function jadeLotus(root: T.Group, p: Palette, rose = false) {
-  const updatePads = rose ? lotusPads(root, p) : undefined;
   const flower = group(root, 0, 0.05);
   const template = petal(p, rose);
-  const whorls = (rose ? [2.58, 1.93] : [2.53, 2.1, 1.62, 1.15]).map((length, layer) => {
+  const whorls = (rose ? [2.58, 2.04, 1.5] : [2.53, 2.1, 1.62, 1.15]).map((length, layer) => {
     const ring = group(flower, 0, 0, layer * 0.14 - 0.34);
     return Array.from({ length: 7 }, (_, i) => {
       const pivot = group(ring);
@@ -140,7 +128,7 @@ export function jadeLotus(root: T.Group, p: Palette, rose = false) {
     c.oval(p.ivory, [x * r, y * r, 0], [0.032, 0.032, 0.063]);
   }
   c.mount(center);
-  const pairs = Array.from({ length: 7 }, (_, i) => {
+  const pairs = rose ? [] : Array.from({ length: 7 }, (_, i) => {
     const stem = group(root);
     stem.rotation.z = ((i + 0.5) * tau) / 7;
     const tips = group(stem);
@@ -167,11 +155,10 @@ export function jadeLotus(root: T.Group, p: Palette, rose = false) {
   return {
     center,
     update(t: number) {
-      updatePads?.(t);
       const unfurl = smooth(t, 0.03, 0.44);
       flower.rotation.set(
-        0.92 - (rose ? 0.3 : 0.52) * unfurl + 0.12 * Math.sin(t * 10),
-        0.2 * Math.cos(t * 7),
+        rose ? 0.07 * Math.cos(t * 8) : 0.92 - 0.52 * unfurl + 0.12 * Math.sin(t * 10),
+        (rose ? 0.06 : 0.2) * Math.cos(t * 7),
         0.78 * (1 - unfurl) + t * 0.34,
       );
       flower.scale.setScalar(0.32 + 0.68 * unfurl);
@@ -180,7 +167,7 @@ export function jadeLotus(root: T.Group, p: Palette, rose = false) {
           const start = 0.045 + j * 0.056 + 0.012 * i;
           const open = smooth(t, start, start + 0.28);
           blade.rotation.x =
-            1.12 * (1 - open) + open * (-0.16 + j * 0.23 + 0.045 * Math.sin(t * 11 + j));
+            (rose ? 1.43 : 1.12) * (1 - open) + open * ((rose ? 0.12 : -0.16) + j * 0.23 + 0.045 * Math.sin(t * 11 + j));
           blade.rotation.y = 0.15 * Math.cos(t * 6 + j);
         }),
       );

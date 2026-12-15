@@ -596,7 +596,7 @@ export function createTablePreview(host: HTMLElement) {
     if (blast) {
       blast.update(t);
       blast.draw(() => renderer.render(scene, camera));
-    } else renderer.render(scene, camera);
+    } else hu3d.render(renderer, scene);
   }
   return { render, resize, setView };
 }

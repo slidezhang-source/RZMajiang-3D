@@ -181,6 +181,16 @@ export class MahjongWorld {
 
     const card: Card = { suit: 'wan', rank: 7 };
     const chicken: Card = { suit: 'tiao', rank: 1 };
+    // 选在喜结收紧、宫殿升起、晨雾和金光显现时预热，覆盖后段才可见的模型和材质。
+    const sample: Partial<Record<Hu3DCueId, number>> = {
+      rob: 0.39,
+      breakBell: 0.46,
+      pairs: 0.77,
+      sky: 0.84,
+      earth: 0.9,
+      pureEarth: 0.75,
+      pureDragon: 0.75,
+    };
     const steps = [
       async () => {
         const highlights = [
@@ -260,7 +270,7 @@ export class MahjongWorld {
         this.multiPaoStorm.close();
       },
       ...huCueIds.map((id) => () => {
-        this.hu3d.update(id, id === 'rob' ? 0.39 : id === 'breakBell' ? 0.46 : 0.56, 0, 1, card);
+        this.hu3d.update(id, sample[id] ?? 0.56, 0, 1, card);
         // 花瓣使用双面实例网格，预热时也要走一次阴影绘制。
         if (id === 'blossom') this.renderer.shadowMap.needsUpdate = true;
         this.drawScene();
@@ -347,8 +357,8 @@ export class MahjongWorld {
       this.settlement3d.group.visible ||
       this.hu3d.stageLit
     );
-    if (this.kongBlast) this.kongBlast.draw(() => this.renderer.render(this.scene, this.camera));
-    else this.renderer.render(this.scene, this.camera);
+    if (this.kongBlast) this.kongBlast.draw(() => this.hu3d.render(this.renderer, this.scene));
+    else this.hu3d.render(this.renderer, this.scene);
   }
 
   private setupLights(): void {

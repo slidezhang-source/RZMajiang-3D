@@ -44,7 +44,7 @@ export function cloud(parent: T.Group, p: Palette, x: number, y: number, z: numb
   return node;
 }
 
-function tassel(parent: T.Group, p: Palette, x: number, y: number, z: number, jade: boolean) {
+export function tassel(parent: T.Group, p: Palette, x: number, y: number, z: number, jade: boolean) {
   const pivot = group(parent, x, y, z);
   const c = new Carving();
   const silk = jade ? p.jade : p.ruby;
@@ -64,7 +64,7 @@ function tassel(parent: T.Group, p: Palette, x: number, y: number, z: number, ja
 }
 
 // Twin perforated coins. The center hole, rim and bosses turn as one casting.
-function coin(p: Palette, jade: boolean) {
+export function coin(p: Palette, jade: boolean) {
   const coin = new T.Group();
   const face = new T.Shape();
   face.absarc(0, 0, 1, 0, tau, false);
