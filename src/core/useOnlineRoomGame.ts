@@ -33,6 +33,9 @@ export type ReceivedRoomState = Omit<RoomStateView, RoomRuleFields | 'seats'> &
   Partial<Pick<RoomStateView, RoomRuleFields>> & {
     initialCoins?: number;
     seatCoins?: Record<PlayerId, number>;
+    roundLimit?: number;
+    roundsPlayedInSeries?: number;
+    seriesFinished?: boolean;
     seats: Array<OnlineSeatView | null>;
   };
 
@@ -68,7 +71,7 @@ function clearResumeBinding(): void {
 export function useOnlineRoomGame(enabled = true): {
   state: UIState;
   lobby: OnlineLobbyState;
-  createRoom: (nickname: string, initialCoins?: number) => Promise<void>;
+  createRoom: (nickname: string, initialCoins?: number, roundLimit?: number) => Promise<void>;
   joinRoom: (roomCode: string, nickname: string) => Promise<void>;
   setReady: (ready: boolean) => void;
   addBot: (strategy: AgentStrategyProfile) => void;
@@ -80,6 +83,9 @@ export function useOnlineRoomGame(enabled = true): {
   setTrusteeship: (enabled: boolean) => void;
   setExchangeRules: (rules: OpeningExchangeRules | null) => void;
   setInitialCoins: (initialCoins: number) => void;
+  setRoundLimit: (roundLimit: number) => void;
+  continueSeries: (roundLimit: number) => void;
+  endSeries: () => void;
   finishExchangeAnimation: () => void;
   rematch: () => void;
   performAction: (action: Action) => void;
@@ -245,7 +251,18 @@ export function useOnlineRoomGame(enabled = true): {
         }
         case 'room_state': {
           const room = message.payload as ReceivedRoomState;
-          setLobby((current) => ({ ...current, room, error: null }));
+          setLobby((current) => {
+            // 房主点击「结束对局」将房间重置回组队等待态时，清空本地结算态以便所有客户端同步回大厅
+            if (
+              current.room &&
+              current.room.status !== 'waiting' &&
+              room.status === 'waiting' &&
+              (room.scoreLedger?.games.length ?? 0) === 0
+            ) {
+              dispatch({ type: 'RESET' });
+            }
+            return { ...current, room, error: null };
+          });
           break;
         }
         case 'state_sync': {
@@ -360,12 +377,13 @@ export function useOnlineRoomGame(enabled = true): {
   }, []);
 
   const createRoom = useCallback(
-    async (nickname: string, initialCoins?: number) => {
+    async (nickname: string, initialCoins?: number, roundLimit?: number) => {
       setLobby((current) => ({ ...current, error: null }));
       const client = await connect();
       client.send('create_room', {
         nickname,
         ...(initialCoins === undefined ? {} : { initialCoins }),
+        ...(roundLimit === undefined ? {} : { roundLimit }),
       });
     },
     [connect],
@@ -426,6 +444,35 @@ export function useOnlineRoomGame(enabled = true): {
     }
   }, []);
 
+  const setRoundLimit = useCallback((roundLimit: number) => {
+    const binding = bindingRef.current;
+    if (binding) {
+      clientRef.current?.send(
+        'set_round_limit' as ClientCommandType,
+        { roundLimit },
+        binding.roomId,
+      );
+    }
+  }, []);
+
+  const continueSeries = useCallback((roundLimit: number) => {
+    const binding = bindingRef.current;
+    if (binding) {
+      clientRef.current?.send(
+        'continue_series' as ClientCommandType,
+        { roundLimit },
+        binding.roomId,
+      );
+    }
+  }, []);
+
+  const endSeries = useCallback(() => {
+    const binding = bindingRef.current;
+    if (binding) {
+      clientRef.current?.send('end_series' as ClientCommandType, {}, binding.roomId);
+    }
+  }, []);
+
   const finishExchangeAnimation = useCallback(() => dispatch({ type: 'END_EXCHANGE_ANIMATION' }), []);
 
   // 牌桌原地准备：不再 RESET 回组队大厅，仅标记本家已准备，等全员就绪后服务端自动开局
@@ -480,6 +527,9 @@ export function useOnlineRoomGame(enabled = true): {
     },
     setExchangeRules,
     setInitialCoins,
+    setRoundLimit,
+    continueSeries,
+    endSeries,
     setGameRules,
     finishExchangeAnimation,
     rematch,

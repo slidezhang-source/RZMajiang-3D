@@ -1,12 +1,17 @@
 import type { PlayerId, SettlementResult } from '@engine/types/game';
 import { GameRoom } from '@server/GameRoom';
+import { GameSession } from '@server/GameSession';
 import type { RoomSeatView, RoomStateView } from '@server/protocol';
 
 export const DEFAULT_ROOM_INITIAL_COINS = 200;
+export const DEFAULT_ROOM_ROUND_LIMIT = 8;
 
-export interface RoomCoinsState {
+export interface RoomMetaState {
   initialCoins: number;
   balances: Record<PlayerId, number>;
+  roundLimit: number;
+  roundsPlayedInSeries: number;
+  nextDealer?: PlayerId;
 }
 
 export interface ExtendedRoomSeatView extends RoomSeatView {
@@ -16,6 +21,9 @@ export interface ExtendedRoomSeatView extends RoomSeatView {
 export interface ExtendedRoomStateView extends RoomStateView {
   initialCoins: number;
   seatCoins: Record<PlayerId, number>;
+  roundLimit: number;
+  roundsPlayedInSeries: number;
+  seriesFinished: boolean;
   seats: Array<ExtendedRoomSeatView | null>;
 }
 
@@ -45,8 +53,20 @@ interface InternalGameRoom {
   ) => void;
 }
 
-const roomCoinsMap = new WeakMap<GameRoom, RoomCoinsState>();
+interface InternalGameSession {
+  started: boolean;
+  seed: number | null;
+  settlement: SettlementResult | null;
+  engine: {
+    start: (options?: { humanSeat?: number; seed?: number; dealer?: PlayerId }) => void;
+  };
+  runTransition: (operation: () => boolean) => void;
+  start: (seed: number) => void;
+}
+
+const roomMetaMap = new WeakMap<GameRoom, RoomMetaState>();
 let extensionsInstalled = false;
+let pendingDealerForNextSessionStart: PlayerId | undefined;
 
 export function normalizeInitialCoins(raw: unknown, fallback = DEFAULT_ROOM_INITIAL_COINS): number {
   const n = typeof raw === 'number' ? raw : Number(raw);
@@ -54,8 +74,14 @@ export function normalizeInitialCoins(raw: unknown, fallback = DEFAULT_ROOM_INIT
   return Math.max(0, Math.min(999999, Math.floor(n)));
 }
 
-export function getRoomCoinsState(room: GameRoom): RoomCoinsState {
-  let state = roomCoinsMap.get(room);
+export function normalizeRoundLimit(raw: unknown, fallback = DEFAULT_ROOM_ROUND_LIMIT): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(999, Math.floor(n)));
+}
+
+export function getRoomMetaState(room: GameRoom): RoomMetaState {
+  let state = roomMetaMap.get(room);
   if (!state) {
     state = {
       initialCoins: DEFAULT_ROOM_INITIAL_COINS,
@@ -65,10 +91,39 @@ export function getRoomCoinsState(room: GameRoom): RoomCoinsState {
         2: DEFAULT_ROOM_INITIAL_COINS,
         3: DEFAULT_ROOM_INITIAL_COINS,
       },
+      roundLimit: DEFAULT_ROOM_ROUND_LIMIT,
+      roundsPlayedInSeries: 0,
+      nextDealer: undefined,
     };
-    roomCoinsMap.set(room, state);
+    roomMetaMap.set(room, state);
   }
   return state;
+}
+
+/**
+ * 依据本局结算结果计算下一局庄家（不改引擎，直接注入 GameEngine.start({ dealer })）：
+ * - 流局：延续上一局庄家
+ * - 一炮多响（点炮且赢家数 > 1）：放炮者坐庄
+ * - 普通胡 / 自摸（单一胡牌家）：上一局胡牌者坐庄
+ * - 第一局或胡牌者无效：undefined（交由引擎按 seed 随机定庄）
+ */
+export function resolveNextDealerFromSettlement(
+  result: SettlementResult,
+  activeIds: readonly PlayerId[],
+): PlayerId | undefined {
+  let candidate: PlayerId | undefined;
+  if (result.paymentType === 'liuju') {
+    candidate = result.dealer;
+  } else if (
+    result.paymentType === 'dianpao' &&
+    (result.huPlayers?.length ?? 0) > 1 &&
+    result.dianPaoPlayer !== undefined
+  ) {
+    candidate = result.dianPaoPlayer;
+  } else if (result.huPlayer !== null) {
+    candidate = result.huPlayer;
+  }
+  return candidate !== undefined && activeIds.includes(candidate) ? candidate : undefined;
 }
 
 export function setRoomInitialCoins(room: GameRoom, playerId: PlayerId, rawAmount: unknown): void {
@@ -80,7 +135,7 @@ export function setRoomInitialCoins(room: GameRoom, playerId: PlayerId, rawAmoun
     throw new Error('首局开始后不能修改初始金币');
   }
   const normalized = normalizeInitialCoins(rawAmount);
-  const state = getRoomCoinsState(room);
+  const state = getRoomMetaState(room);
   state.initialCoins = normalized;
   state.balances = {
     0: normalized,
@@ -88,6 +143,76 @@ export function setRoomInitialCoins(room: GameRoom, playerId: PlayerId, rawAmoun
     2: normalized,
     3: normalized,
   };
+  internal.roomRevision += 1;
+  internal.broadcastRoomState();
+}
+
+export function setRoomRoundLimit(room: GameRoom, playerId: PlayerId, rawLimit: unknown): void {
+  const internal = room as unknown as InternalGameRoom;
+  if (playerId !== internal.hostPlayerId) {
+    throw new Error('只有房主可以修改对局次数');
+  }
+  if (internal.status !== 'waiting' || internal.ledger.games.length > 0) {
+    throw new Error('首局开始后不能修改对局次数');
+  }
+  const state = getRoomMetaState(room);
+  state.roundLimit = normalizeRoundLimit(rawLimit);
+  for (const seat of internal.seats) {
+    if (seat?.control === 'human') seat.ready = false;
+  }
+  internal.roomRevision += 1;
+  internal.broadcastRoomState();
+}
+
+export function continueRoomSeries(room: GameRoom, playerId: PlayerId, rawLimit: unknown): void {
+  const internal = room as unknown as InternalGameRoom;
+  if (playerId !== internal.hostPlayerId) {
+    throw new Error('只有房主可以继续游戏');
+  }
+  const state = getRoomMetaState(room);
+  if (internal.status !== 'settled' || state.roundsPlayedInSeries < state.roundLimit) {
+    throw new Error('当前未到本场结束汇总阶段');
+  }
+  state.roundLimit = normalizeRoundLimit(rawLimit);
+  state.roundsPlayedInSeries = 0;
+
+  for (const seat of internal.seats) {
+    if (!seat) continue;
+    seat.ready = seat.control !== 'human' || seat.playerId === internal.hostPlayerId;
+  }
+  internal.roomRevision += 1;
+
+  if (areAllSeatsReadyForNextRound(internal)) {
+    internal.status = 'waiting';
+    internal.game = null;
+    internal.startGame(internal.hostPlayerId);
+    return;
+  }
+
+  internal.broadcastRoomState();
+}
+
+export function endRoomSeries(room: GameRoom, playerId: PlayerId): void {
+  const internal = room as unknown as InternalGameRoom;
+  if (playerId !== internal.hostPlayerId) {
+    throw new Error('只有房主可以结束对局');
+  }
+  const state = getRoomMetaState(room);
+  internal.status = 'waiting';
+  internal.game = null;
+  state.roundsPlayedInSeries = 0;
+  state.nextDealer = undefined;
+  state.balances = {
+    0: state.initialCoins,
+    1: state.initialCoins,
+    2: state.initialCoins,
+    3: state.initialCoins,
+  };
+  internal.ledger.games.length = 0;
+  for (const seat of internal.seats) {
+    if (!seat) continue;
+    seat.ready = seat.control !== 'human';
+  }
   internal.roomRevision += 1;
   internal.broadcastRoomState();
 }
@@ -100,25 +225,59 @@ function areAllSeatsReadyForNextRound(internal: InternalGameRoom): boolean {
 }
 
 /**
- * 为上游 GameRoom 挂载两项房间级能力（幂等，只注入一次）：
- * 1. 房间内持久化初始金币与每局结算累计余额，随 RoomStateView 下发；
- * 2. 对局结束后留在 settled 态支持牌桌原地准备/取消准备，全员就绪即自动开启下一局。
+ * 为上游 GameRoom / GameSession 挂载房间级扩展能力（幂等）：
+ * 1. 房间初始金币与每局累计金币随 RoomStateView 持久化同步；
+ * 2. 局间保持 settled 原地准备，全员就绪自动开局；
+ * 3. 支持房主设定对局次数、达限后在汇总面板续局（重选局数）或结束；
+ * 4. 不改引擎实现「胡牌者/流局延续/一炮多响放炮者/首局随机」庄家轮转。
  */
 export function installRoomExtensions(): void {
   if (extensionsInstalled) return;
   extensionsInstalled = true;
 
+  const sessionProto = GameSession.prototype as unknown as InternalGameSession;
+  sessionProto.start = function (this: GameSession, seed: number) {
+    const internal = this as unknown as InternalGameSession;
+    if (internal.started) throw new Error('牌局已经开始');
+    internal.started = true;
+    internal.seed = seed >>> 0;
+    internal.settlement = null;
+    const dealer = pendingDealerForNextSessionStart;
+    pendingDealerForNextSessionStart = undefined;
+    internal.runTransition(() => {
+      internal.engine.start({
+        humanSeat: 1,
+        seed: internal.seed!,
+        ...(dealer !== undefined ? { dealer } : {}),
+      });
+      return true;
+    });
+  };
+
   const proto = GameRoom.prototype as unknown as InternalGameRoom;
+  const origStartGame = proto.startGame;
   const origSendGameEvent = proto.sendGameEvent;
   const origRoomStateFor = proto.roomStateFor;
   const origSetReady = proto.setReady;
 
-  proto.sendGameEvent = function (
-    this: GameRoom,
-    playerId,
-    event,
-    gameRevision,
-  ) {
+  proto.startGame = function (this: GameRoom, playerId: PlayerId) {
+    const internal = this as unknown as InternalGameRoom;
+    const meta = getRoomMetaState(this);
+    const activeIds = internal.seats
+      .filter((s): s is InternalSeat => Boolean(s))
+      .map((s) => s.playerId);
+    pendingDealerForNextSessionStart =
+      meta.nextDealer !== undefined && activeIds.includes(meta.nextDealer)
+        ? meta.nextDealer
+        : undefined;
+    try {
+      origStartGame.call(internal, playerId);
+    } finally {
+      pendingDealerForNextSessionStart = undefined;
+    }
+  };
+
+  proto.sendGameEvent = function (this: GameRoom, playerId, event, gameRevision) {
     const internal = this as unknown as InternalGameRoom;
     const settledNow = event.type === 'settlement' && internal.status !== 'settled';
     const result = settledNow ? event.result : undefined;
@@ -126,30 +285,39 @@ export function installRoomExtensions(): void {
     origSendGameEvent.call(internal, playerId, event, gameRevision);
 
     if (settledNow && result) {
-      const coins = getRoomCoinsState(this);
+      const meta = getRoomMetaState(this);
+      const activeIds: PlayerId[] = [];
       for (const seat of internal.seats) {
         if (!seat) continue;
-        coins.balances[seat.playerId] =
-          (coins.balances[seat.playerId] ?? coins.initialCoins) + (result.totals[seat.playerId] ?? 0);
-        // 结算后将人类玩家恢复为未准备态，机器人默认就绪，方便牌桌原地逐个点击准备下一局
+        activeIds.push(seat.playerId);
+        meta.balances[seat.playerId] =
+          (meta.balances[seat.playerId] ?? meta.initialCoins) + (result.totals[seat.playerId] ?? 0);
+        // 结算后人类恢复为未准备态，机器人默认就绪
         seat.ready = seat.control !== 'human';
       }
+      meta.roundsPlayedInSeries += 1;
+      meta.nextDealer = resolveNextDealerFromSettlement(result, activeIds);
     }
   };
 
   proto.roomStateFor = function (this: GameRoom, selfPlayerId: PlayerId): ExtendedRoomStateView {
     const internal = this as unknown as InternalGameRoom;
     const base = origRoomStateFor.call(internal, selfPlayerId);
-    const coins = getRoomCoinsState(this);
+    const meta = getRoomMetaState(this);
+    const seriesFinished =
+      internal.status === 'settled' && meta.roundsPlayedInSeries >= meta.roundLimit;
     return {
       ...base,
-      initialCoins: coins.initialCoins,
-      seatCoins: { ...coins.balances },
+      initialCoins: meta.initialCoins,
+      seatCoins: { ...meta.balances },
+      roundLimit: meta.roundLimit,
+      roundsPlayedInSeries: meta.roundsPlayedInSeries,
+      seriesFinished,
       seats: base.seats.map((seat) =>
         seat
           ? {
               ...seat,
-              coins: coins.balances[seat.playerId] ?? coins.initialCoins,
+              coins: meta.balances[seat.playerId] ?? meta.initialCoins,
             }
           : null,
       ),
@@ -159,8 +327,12 @@ export function installRoomExtensions(): void {
   proto.setReady = function (this: GameRoom, playerId: PlayerId, ready: boolean): void {
     const internal = this as unknown as InternalGameRoom;
     const seat = internal.requireSeat(playerId);
+    const meta = getRoomMetaState(this);
 
     if (internal.status === 'settled') {
+      if (meta.roundsPlayedInSeries >= meta.roundLimit) {
+        throw new Error('本场对局次数已满，请等待房主选择继续游戏或结束对局');
+      }
       seat.ready = Boolean(ready);
       internal.roomRevision += 1;
 
@@ -180,6 +352,7 @@ export function installRoomExtensions(): void {
     if (
       internal.status === 'waiting' &&
       internal.ledger.games.length > 0 &&
+      meta.roundsPlayedInSeries < meta.roundLimit &&
       areAllSeatsReadyForNextRound(internal)
     ) {
       internal.startGame(internal.hostPlayerId);

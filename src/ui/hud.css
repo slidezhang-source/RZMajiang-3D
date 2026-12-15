@@ -1024,3 +1024,49 @@
   bottom: 50%;
   transform: translate(-50%, 50%);
 }
+
+/* 复用现有 ScoreLedgerModal（总得分面板）底部的联机满局操作区 */
+.rz3d-coin-config.is-modal-limit {
+  margin-top: 0;
+  border-color: rgba(132, 118, 82, 0.35);
+  background: rgba(16, 45, 42, 0.08);
+  color: inherit;
+}
+
+.rz3d-ledger-series-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(132, 118, 82, 0.3);
+}
+
+.rz3d-ledger-series-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.rz3d-series-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.rz3d-series-wait-note {
+  margin-right: auto;
+  font-size: 12.5px;
+  opacity: 0.8;
+}
+.rz3d-btn-danger {
+  background: rgba(153, 27, 27, 0.85);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fee2e2;
+}
+.rz3d-btn-danger:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.95);
+  border-color: rgba(252, 165, 165, 0.7);
+}
