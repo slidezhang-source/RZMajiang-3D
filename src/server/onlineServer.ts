@@ -24,10 +24,14 @@ import {
   type SubmitActionPayload,
 } from '@server/protocol';
 import {
-  getRoomCoinsState,
+  continueRoomSeries,
+  endRoomSeries,
+  getRoomMetaState,
   installRoomExtensions,
   normalizeInitialCoins,
+  normalizeRoundLimit,
   setRoomInitialCoins,
+  setRoomRoundLimit,
 } from './roomExtensions';
 
 installRoomExtensions();
@@ -52,7 +56,13 @@ export interface OnlineServerHandle {
   close(): Promise<void>;
 }
 
-const EXTENDED_COMMANDS = [...SUPPORTED_CLIENT_COMMANDS, 'set_initial_coins'] as const;
+const EXTENDED_COMMANDS = [
+  ...SUPPORTED_CLIENT_COMMANDS,
+  'set_initial_coins',
+  'set_round_limit',
+  'continue_series',
+  'end_series',
+] as const;
 
 export function createOnlineServer(
   overrides: Partial<OnlineServerConfig> = {},
@@ -146,13 +156,19 @@ export function createOnlineServer(
   function dispatchCommand(connection: LiveConnection, command: ClientCommandEnvelope): void {
     if (command.type === 'create_room') {
       assertUnbound(connection);
-      const payload = command.payload as CreateRoomPayload & { initialCoins?: unknown };
+      const payload = command.payload as CreateRoomPayload & {
+        initialCoins?: unknown;
+        roundLimit?: unknown;
+      };
       const room = rooms.createRoom(connection, sanitizeNickname(payload?.nickname));
+      const meta = getRoomMetaState(room);
       if (payload?.initialCoins !== undefined) {
         const init = normalizeInitialCoins(payload.initialCoins);
-        const coins = getRoomCoinsState(room);
-        coins.initialCoins = init;
-        coins.balances = { 0: init, 1: init, 2: init, 3: init };
+        meta.initialCoins = init;
+        meta.balances = { 0: init, 1: init, 2: init, 3: init };
+      }
+      if (payload?.roundLimit !== undefined) {
+        meta.roundLimit = normalizeRoundLimit(payload.roundLimit);
       }
       connection.bound = { room, playerId: 0 };
       room.announceHostBinding();
@@ -211,6 +227,15 @@ export function createOnlineServer(
         break;
       case 'set_initial_coins':
         setRoomInitialCoins(room, playerId, (command.payload as { initialCoins?: unknown })?.initialCoins);
+        break;
+      case 'set_round_limit':
+        setRoomRoundLimit(room, playerId, (command.payload as { roundLimit?: unknown })?.roundLimit);
+        break;
+      case 'continue_series':
+        continueRoomSeries(room, playerId, (command.payload as { roundLimit?: unknown })?.roundLimit);
+        break;
+      case 'end_series':
+        endRoomSeries(room, playerId);
         break;
       case 'submit_action':
         room.submitAction(playerId, command.commandId, command.payload as SubmitActionPayload);

@@ -48,6 +48,12 @@ import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
 import { MahjongWorld } from '../world/MahjongWorld';
+import {
+  DEFAULT_ROUND_LIMIT,
+  OnlineRoundLimitField,
+  OnlineSeriesSummaryModal,
+  normalizeRoundLimit,
+} from './OnlineSeriesControls';
 import './hud.css';
 
 const COIN_PRESETS = [100, 200, 500, 1000] as const;
@@ -642,6 +648,26 @@ export default function Mahjong3DTable() {
   const [configuredInitialCoins, setConfiguredInitialCoins] = useState<number>(() =>
     loadConfiguredInitialCoins(),
   );
+  const [configuredRoundLimit, setConfiguredRoundLimit] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_ROUND_LIMIT;
+    try {
+      const saved = window.localStorage.getItem('rz3d-round-limit-config');
+      return saved === null ? DEFAULT_ROUND_LIMIT : normalizeRoundLimit(saved);
+    } catch {
+      return DEFAULT_ROUND_LIMIT;
+    }
+  });
+  const handleChangeRoundLimit = useCallback((next: number) => {
+    const normalized = normalizeRoundLimit(next);
+    setConfiguredRoundLimit(normalized);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('rz3d-round-limit-config', String(normalized));
+      } catch {
+        // ignore storage failure
+      }
+    }
+  }, []);
   const [coinsSession, setCoinsSession] = useState<StoredPlayerCoinsSession>(() =>
     loadSessionPlayerCoins(),
   );
@@ -915,9 +941,23 @@ export default function Mahjong3DTable() {
           }}
           variant="lobby"
         />
+        <OnlineRoundLimitField
+          value={room?.roundLimit ?? configuredRoundLimit}
+          readOnly={Boolean(room && !seat?.isHost)}
+          onChange={(next) => {
+            if (!room || seat?.isHost) {
+              handleChangeRoundLimit(next);
+            }
+            if (room && seat?.isHost) {
+              online.setRoundLimit(next);
+            }
+          }}
+        />
         <OnlineLobbyPanel
           lobby={online.lobby}
-          onCreateRoom={(nickname) => online.createRoom(nickname, configuredInitialCoins)}
+          onCreateRoom={(nickname) =>
+            online.createRoom(nickname, configuredInitialCoins, configuredRoundLimit)
+          }
           onJoinRoom={online.joinRoom}
           onReady={online.setReady}
           onAddBot={online.addBot}
@@ -1082,7 +1122,12 @@ export default function Mahjong3DTable() {
                 <span className="rz3d-brand-title">黔中牌室</span>
                 <span className="rz3d-mode-tag">
                   {isOnline ? '好友对局' : '单机练习'} · {modeTitle}
-                  {isOnline && room ? ` · 房号 ${room.roomCode}` : ''}
+                  {isOnline && room
+                    ? ` · 房号 ${room.roomCode} · 第 ${Math.min(
+                        room.roundLimit ?? DEFAULT_ROUND_LIMIT,
+                        (room.roundsPlayedInSeries ?? 0) + (room.status === 'playing' ? 1 : 0),
+                      )}/${room.roundLimit ?? DEFAULT_ROUND_LIMIT} 局`
+                    : ''}
                 </span>
               </div>
             </div>
@@ -1370,7 +1415,7 @@ export default function Mahjong3DTable() {
           )}
           {settlementVisuals.settlementReady && openPopup !== 'settlement' && (
             <div className="rz3d-settled-actions">
-              {isOnline && room?.status === 'settled' && (() => {
+              {isOnline && room?.status === 'settled' && !room.seriesFinished && (() => {
                 const occupied = room.seats.filter((s): s is NonNullable<typeof s> => Boolean(s));
                 const readyCount = occupied.filter((s) => s.ready).length;
                 const selfReady = Boolean(seat?.ready);
@@ -1394,7 +1439,7 @@ export default function Mahjong3DTable() {
                 className="rz3d-view-settlement-btn"
                 onClick={() => togglePopup('settlement')}
               >
-                查看结算
+                {isOnline && room?.seriesFinished ? '查看得分汇总' : '查看结算'}
               </button>
             </div>
           )}
@@ -1582,10 +1627,44 @@ export default function Mahjong3DTable() {
             />
           )}
 
-        {/* 结算总览 + 逐家计分明细二级弹窗 */}
+        {/* 结算总览 / 达到局数上限后弹出联机得分汇总面板 */}
         {state.settlement &&
           settlementVisuals.settlementReady &&
-          openPopup === 'settlement' && (
+          openPopup === 'settlement' &&
+          (isOnline && room?.seriesFinished ? (
+            <OnlineSeriesSummaryModal
+              roomCode={room.roomCode}
+              roundsPlayed={room.roundsPlayedInSeries ?? room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+              roundLimit={room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+              activeIds={activeIds}
+              names={{
+                0: room.seats[0]?.nickname ?? '玩家A',
+                1: room.seats[1]?.nickname ?? '玩家B',
+                2: room.seats[2]?.nickname ?? '玩家C',
+                3: room.seats[3]?.nickname ?? '玩家D',
+              }}
+              selfPlayerId={state.selfPlayerId}
+              isHost={Boolean(seat?.isHost)}
+              ledger={scoreLedger}
+              seatCoins={coinsSession.balances}
+              initialCoins={room.initialCoins ?? configuredInitialCoins}
+              onContinue={(nextLimit) => {
+                setLiveCoinDeltas(null);
+                closePopup();
+                online.continueSeries(nextLimit);
+              }}
+              onEnd={() => {
+                setLiveCoinDeltas(null);
+                closePopup();
+                online.endSeries();
+              }}
+              onViewTable={closePopup}
+              onLeaveRoom={() => {
+                clearCoinsOnExit();
+                leaveOnlineRoom();
+              }}
+            />
+          ) : (
             <SettlementModal
               result={state.settlement}
               selfPlayerId={state.selfPlayerId}
@@ -1610,7 +1689,7 @@ export default function Mahjong3DTable() {
               }}
               onViewTable={closePopup}
             />
-          )}
+          ))}
 
         {/* 牌桌设置弹窗（单机：人机间隔/不洗牌/策略；联机：本人托管策略） */}
         {openPopup === 'settings' && !isOnline && (
