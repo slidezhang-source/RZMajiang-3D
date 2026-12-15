@@ -111,6 +111,12 @@ function InitialCoinsPortalField({
   return variant === 'start' ? createPortal(content, slot) : content;
 }
 
+interface PendingAction {
+  action: Action;
+  decisionId: number | null;
+  handIndex?: number;
+}
+
 type TablePopup =
   | 'snapshot'
   | 'log'
@@ -187,14 +193,8 @@ export default function Mahjong3DTable() {
   const [effectBusy, setEffectBusy] = useState(false);
   const tilesFlyingRef = useRef(false);
   const effectBusyRef = useRef(false);
-  const [pendingAction, setPendingAction] = useState<{
-    action: Action;
-    decisionId: number | null;
-  } | null>(null);
-  const pendingActionRef = useRef<{
-    action: Action;
-    decisionId: number | null;
-  } | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const pendingActionRef = useRef<PendingAction | null>(null);
   const handleTileFlightChange = useCallback((active: boolean) => {
     tilesFlyingRef.current = active;
     setTilesFlying(active);
@@ -382,20 +382,27 @@ export default function Mahjong3DTable() {
     [shuffling, state.phase, state.exchangeAnimation, state.gameEffects.length],
   );
 
+  const executeAction = useCallback((action: Action, handIndex?: number) => {
+    if (handIndex !== undefined && (action.type === 'discard' || action.type === 'bao_ting')) {
+      trackerRef.current.noteDiscard(handIndex, action.card);
+    }
+    performAction(action);
+  }, [performAction]);
+
   // 动画播放完成之前，前端将出牌/动作挂起；待动画完全结束后再提交给引擎
   const submitAction = useCallback(
-    (action: Action) => {
+    (action: Action, handIndex?: number) => {
       if (isAnimationBusyNow()) {
         if (pendingActionRef.current) return;
-        const queued = { action, decisionId: state.decisionId };
+        const queued = { action, handIndex, decisionId: state.decisionId };
         pendingActionRef.current = queued;
         setPendingAction(queued);
         setHoveredHandCard(null);
         return;
       }
-      performAction(action);
+      executeAction(action, handIndex);
     },
-    [isAnimationBusyNow, performAction, state.decisionId],
+    [isAnimationBusyNow, executeAction, state.decisionId],
   );
 
   useEffect(() => {
@@ -425,7 +432,7 @@ export default function Mahjong3DTable() {
 
     pendingActionRef.current = null;
     setPendingAction(null);
-    performAction(pending.action);
+    executeAction(pending.action, pending.handIndex);
   }, [
     animationBusy,
     tableInactive,
@@ -435,7 +442,7 @@ export default function Mahjong3DTable() {
     state.exchange,
     state.exchangeAnimation,
     pendingAction,
-    performAction,
+    executeAction,
   ]);
 
   // 保持最新动作回调供 Three.js 射线事件读取，避免频繁重绑 WebGL
@@ -453,11 +460,11 @@ export default function Mahjong3DTable() {
     }
     if (meta.mode === 'bao_ting') {
       const act = interaction.baoTingActions.find((a) => cardEq(a.card, meta.card));
-      if (act) submitAction(act);
+      if (act) submitAction(act, meta.handIndex);
       return;
     }
     const discardAct = interaction.legalDiscards.find((a) => cardEq(a.card, meta.card));
-    if (discardAct) submitAction(discardAct);
+    if (discardAct) submitAction(discardAct, meta.handIndex);
   };
 
   useEffect(() => {
