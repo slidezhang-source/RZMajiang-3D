@@ -261,6 +261,8 @@ export class MahjongWorld {
       },
       ...huCueIds.map((id) => () => {
         this.hu3d.update(id, id === 'rob' ? 0.39 : id === 'breakBell' ? 0.46 : 0.56, 0, 1, card);
+        // 花瓣使用双面实例网格，预热时也要走一次阴影绘制。
+        if (id === 'blossom') this.renderer.shadowMap.needsUpdate = true;
         this.drawScene();
         this.hu3d.group.visible = false;
       }),

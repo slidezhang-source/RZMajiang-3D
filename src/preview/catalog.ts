@@ -1,6 +1,7 @@
+import { BLOSSOM_SECONDS } from './hu3d/blossomGarden';
 import { KONG_DUEL_SECONDS } from '../world/KongBlast';
 import { STORM_SECONDS } from '../world/stormTimeline';
-import { CATCH_JI_ANIMATION_MS } from '@rz-client/components/gameEffectConfig';
+import { CATCH_JI_ANIMATION_MS, GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
 import { seatCues, tableCues } from './hu3d/bigHandEffects';
 
 export interface Cue {
@@ -26,10 +27,10 @@ add('基础动作', [
   ['multiWin', '一炮多响', '胡', STORM_SECONDS, true],
 ]);
 add('宣告与特殊胡', [
-  ['ready', '报听', '铃', 1.4],
+  ['ready', '报听', '铃', GAME_EFFECT_CONFIG.bao_ting.duration / GAME_EFFECT_PLAYBACK_RATE / 1000],
   ['charge', '冲锋鸡', '鸡', 1.5],
   ['responsible', '责任鸡', '鸡', 1.5, true],
-  ['blossom', '杠上花', '四君子', 1.9],
+  ['blossom', '杠上花', '花园', BLOSSOM_SECONDS],
   ['after', '杠上炮', '菊', KONG_DUEL_SECONDS, true],
   ['rob', '抢杠胡', '风', KONG_DUEL_SECONDS, true],
   ['sea', '海底自摸', '月', 2.1],
