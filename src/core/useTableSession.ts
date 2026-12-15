@@ -8,7 +8,7 @@ import { INITIAL_AI_HINT, type AIHintState } from '@rz-client/agent/agentHint';
 import { decideWithLocalAlgorithm } from '@rz-client/agent/localAlgorithmDecision';
 import { EXCHANGE_DURATION_MS } from '@rz-client/components/exchangeMotion';
 import { useGameEngine } from '@rz-client/hooks/useGameEngine';
-import { useOnlineGame } from '@rz-client/hooks/useOnlineGame';
+import { useOnlineRoomGame } from './useOnlineRoomGame';
 import { useTableVoice } from '@rz-client/hooks/useTableVoice';
 import { EMPTY_LOCAL_SCORE_LEDGER } from '@rz-client/state/localScoreLedger';
 
@@ -75,7 +75,7 @@ export function useTableSession() {
   const isOnline = gameMode === 'online';
 
   const local = useGameEngine();
-  const online = useOnlineGame(isOnline);
+  const online = useOnlineRoomGame(isOnline);
 
   const state = isOnline ? online.state : local.state;
   useTableVoice(state.logEntries, gameMode);
@@ -161,8 +161,10 @@ export function useTableSession() {
     }
   }, [isOnline, local, canOnlineHint, latestSnapshot, room, seat]);
 
+  const hasPlayedRoundInRoom = Boolean(room && (room.scoreLedger?.games.length ?? 0) > 0);
   const showOnlineLobby =
-    isOnline && (!room || (room.status !== 'playing' && !online.state.settlement));
+    isOnline &&
+    (!room || (room.status === 'waiting' && !hasPlayedRoundInRoom && !online.state.settlement));
 
   const enterOnlineMode = useCallback(() => {
     if (!supportsOnlineMode) return;

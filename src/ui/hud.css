@@ -324,6 +324,16 @@
   color: #fef2f2;
 }
 
+.rz3d-seal-ready {
+  background: #15803d;
+  color: #ecfdf5;
+}
+
+.rz3d-seal-wait {
+  background: rgba(148, 163, 184, 0.24);
+  color: #cbd5e1;
+}
+
 /* 中央结算回看与换牌状态提示 */
 .rz3d-center-banner {
   position: fixed;
@@ -336,6 +346,34 @@
   gap: 8px;
   z-index: 22;
   pointer-events: none;
+}
+
+.rz3d-settled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.rz3d-rematch-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(16, 45, 42, 0.94), rgba(10, 31, 28, 0.94));
+  border: 1px solid rgba(214, 186, 126, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.rz3d-rematch-progress {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f5dfab;
+  font-variant-numeric: tabular-nums;
 }
 
 .rz3d-status-chip {
