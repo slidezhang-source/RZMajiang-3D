@@ -119,7 +119,7 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
       scene.node.visible = t > 0 && t < 1;
       scene.update(t, actor);
       label.material.opacity =
-        (id === 'pairs' ? smooth(t, 0.69, 0.79) : smooth(t, 0.26, 0.41)) * leave;
+        (id === 'pairs' ? smooth(t, 0.62, 0.72) : smooth(t, 0.26, 0.41)) * leave;
       label.scale.set(3.63, 0.635, 1);
       label.position.copy(scene.node.position);
       label.position.y = 0.58;

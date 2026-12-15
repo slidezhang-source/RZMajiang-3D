@@ -4,13 +4,13 @@ import { KONG_DUEL_SECONDS } from '../world/KongBlast';
 import { STORM_SECONDS } from '../world/stormTimeline';
 import type { MahjongWorld } from '../world/MahjongWorld';
 import type { Hu3DCueId } from '../preview/hu3d';
-import { resolveTableSide } from '../core/selectors';
-import type { FullJiSeat, TableSide } from '../core/types';
+import { resolveTableSide, type SettlementVisualDerived } from '../core/selectors';
+import type { TableSide } from '../core/types';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import GameEffectLayer from '@rz-client/components/GameEffectLayer';
 import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
-import { fanJiSequenceDuration } from '@rz-client/components/FanJiSequence';
+import { fanJiDuration } from '../world/WallFlip';
 import { scoreDuration } from '@rz-client/components/settlementScoreTimeline';
 import { playKongDuelSound } from '@rz-client/components/kongDuelSound';
 import type { GameEffect } from '@rz-client/state/gameReducer';
@@ -64,9 +64,9 @@ function isSettlement3D(effect?: GameEffect | null): boolean {
   );
 }
 
-function resolveSettlement3DDuration(effect: GameEffect): number {
+function resolveSettlement3DDuration(effect: GameEffect, fanCount: number): number {
   if (effect.kind === 'fan_ji') {
-    return fanJiSequenceDuration(effect) / GAME_EFFECT_PLAYBACK_RATE + (effect.isGold ? 800 : 0);
+    return fanJiDuration(fanCount, !!effect.goldCards?.length);
   }
   if (effect.kind.startsWith('score_') && effect.settlement) {
     return scoreDuration(effect);
@@ -123,7 +123,7 @@ function resolveHu3DSpec(effect?: GameEffect | null): { cueId: Hu3DCueId; durati
 export default function TableEffects({
   effect,
   activeKong,
-  fullJiSeats,
+  chickenVisuals,
   activeIds,
   selfPlayerId,
   onComplete,
@@ -137,7 +137,7 @@ export default function TableEffects({
 }: {
   effect?: GameEffect;
   activeKong: GameEffect | null;
-  fullJiSeats: FullJiSeat[];
+  chickenVisuals: Pick<SettlementVisualDerived, 'fullJiSeats' | 'unluckyJiSides' | 'revealedChickens'>;
   activeIds: readonly PlayerId[];
   selfPlayerId: PlayerId;
   onComplete: (id: number) => void;
@@ -159,7 +159,7 @@ export default function TableEffects({
     worldRef,
     side,
     activeIds,
-    fullJiSeats,
+    chickenVisuals,
     selfPlayerId,
     dianPaoWinners,
     onComplete,
@@ -170,7 +170,7 @@ export default function TableEffects({
     worldRef,
     side,
     activeIds,
-    fullJiSeats,
+    chickenVisuals,
     selfPlayerId,
     dianPaoWinners,
     onComplete,
@@ -237,19 +237,21 @@ export default function TableEffects({
     let timer = 0;
 
     if (settlement3d) {
-      const duration = resolveSettlement3DDuration(currentEffect);
+      const { revealedChickens, fullJiSeats, unluckyJiSides } = latestRef.current.chickenVisuals;
+      const duration = resolveSettlement3DDuration(currentEffect, revealedChickens.length);
       const view =
         currentEffect.kind === 'fan_ji'
           ? wRef.current?.startFanJi(
               currentEffect.card,
-              currentEffect.relatedCards ?? [],
+              revealedChickens,
               currentEffect.goldCards ?? [],
             )
           : currentEffect.kind === 'catch_ji'
             ? wRef.current?.startCatchJi(
-                currentEffect.relatedCards ?? [],
+                revealedChickens,
                 currentEffect.goldCards ?? [],
-                latestRef.current.fullJiSeats,
+                fullJiSeats,
+                unluckyJiSides,
               )
             : wRef.current?.startScoreSettlement(
                 currentEffect,

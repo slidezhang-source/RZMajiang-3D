@@ -156,6 +156,7 @@ export class MahjongWorld {
       this.chickenFinish,
       this.coinStacks.assets,
       this.hu3d.fullJi,
+      this.hu3d.unluckyJi,
     );
     this.scene.add(this.tableEnv.group);
     this.scene.add(
@@ -278,11 +279,13 @@ export class MahjongWorld {
       }),
       () => {
         const flip = this.startFanJi(card, [chicken], [chicken]);
-        flip.render(1400);
+        flip.render(2570);
         this.drawScene();
         flip.close();
-        const catchJi = this.startCatchJi([card, chicken], [chicken], [{ side: 0, cards: [chicken] }]);
-        catchJi.render(1600);
+        const catchJi = this.startCatchJi([card, chicken], [chicken], [{ side: 0, cards: [chicken] }], [1]);
+        catchJi.render(1130);
+        this.drawScene();
+        catchJi.render(2210);
         this.drawScene();
         catchJi.close();
       },
@@ -354,12 +357,18 @@ export class MahjongWorld {
     );
     this.idleSpot.visible = !(
       this.baoTingLight.group.visible ||
-      this.settlement3d.group.visible ||
+      this.settlement3d.flip.root.visible ||
       this.hu3d.stageLit
     );
-    if (this.kongBlast) this.kongBlast.draw(() => this.hu3d.render(this.renderer, this.scene));
-    else this.hu3d.render(this.renderer, this.scene);
+    if (this.kongBlast) this.kongBlast.draw(this.drawTable);
+    else this.drawTable();
   }
+
+  private drawTable = () => {
+    const flip = this.settlement3d.flip;
+    if (flip.root.visible) flip.draw(this.renderer, this.scene, this.camera, this.tilePool.wallHead);
+    else this.hu3d.render(this.renderer, this.scene);
+  };
 
   private setupLights(): void {
     this.scene.add(this.idleSpot, this.idlePoint);
@@ -734,12 +743,13 @@ export class MahjongWorld {
   }
 
   /** 全桌捉鸡纯 3D 扫桌波纹与鸡牌陈列 */
-  startCatchJi(jiCards: Card[], goldCards: Card[], fullJiSeats: FullJiSeat[] = []) {
+  startCatchJi(jiCards: Card[], goldCards: Card[], fullJiSeats: FullJiSeat[] = [], unluckyJiSides: TableSide[] = []) {
     const session = this.settlement3d.startCatchJi(
       jiCards,
       goldCards,
       () => this.tilePool.countCaughtChickens(),
       fullJiSeats,
+      unluckyJiSides,
     );
     this.requestFrame();
     return {
@@ -765,7 +775,9 @@ export class MahjongWorld {
     seatOfPlayer: (id: PlayerId) => TableSide,
     onCoinDeltas?: (deltas: Record<PlayerId, number>) => void,
   ) {
-    const session = this.settlement3d.startScore(effect, seatOfPlayer, onCoinDeltas);
+    const session = this.settlement3d.startScore(
+      effect, seatOfPlayer, this.camera, (dim) => this.applySceneDim(dim), onCoinDeltas,
+    );
     if (!session) return null;
     this.requestFrame();
     return {

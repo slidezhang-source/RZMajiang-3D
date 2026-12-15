@@ -6,6 +6,7 @@ import { createActionLabels } from './actionLabels';
 import { createActionPieces } from './actionPieces';
 
 import { DEFAULT_BLAST, MATCH_BLAST_POWER, MATCH_WIND_POWER, KongBlast, type BlastLevel, type BlastTile } from '../world/KongBlast';
+import { Settlement3DStage } from '../world/Settlement3D';
 import { ChickenFinish } from '../world/ChickenFinish';
 import { BasicHuEffect3D } from '../world/BasicHuEffect3D';
 import { MultiPaoStorm3D } from '../world/MultiPaoStorm3D';
@@ -51,17 +52,18 @@ function winningHand(id: string): Card[] {
   return [...cards([1, 2, 3, 4, 5, 6], 'wan'), ...cards([1, 2, 3, 4, 5, 6], alt), seven];
 }
 function result(draw: boolean, sequence = '', payer?: PlayerId) {
+  const unready = draw ? 0 : 1;
   const players = ids.map((id) => ({
     id,
     hand: [1, 1, 1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 9].map((rank) => ({ suit: 'wan' as const, rank })),
     pengArea: [],
     gangArea: [],
     discardHistory: [],
-    isTing: id !== 1,
+    isTing: id !== unready,
     isBaoTing: false,
     hasBaoTing: false,
   }));
-  const ting = { 0: true, 1: false, 2: true, 3: true };
+  const ting = { 0: unready !== 0, 1: unready !== 1, 2: true, 3: true };
   return draw
     ? liujuSettlement(players, ting)
     : fullSettlement(
@@ -182,11 +184,15 @@ export function createTablePreview(host: HTMLElement) {
   pieces.setCard(seven);
   const labels = createActionLabels();
   scene.add(pieces.group, labels.group);
-  const moving = Array.from({ length: 4 }, () => tile(seven));
 
   const finish = new ChickenFinish();
+  const goldCard: Card = { suit: 'tiao', rank: 1 };
+  const fanCards: Card[] = [6, 5, 4].map(rank => ({ suit: 'wan', rank }));
   const originalLayer = createOriginalLayer(host);
   const hu3d = createHu3DEffects(factory, camera);
+  const catchStage = new Settlement3DStage(factory, finish, undefined, hu3d.fullJi, hu3d.unluckyJi);
+  let session: ReturnType<Settlement3DStage['startCatchJi']> | undefined;
+  let caught = 0, settlementDim = 0;
   const basicHu3d = new BasicHuEffect3D();
   const multiPaoStorm = new MultiPaoStorm3D();
   const winTileExtra = tile(seven);
@@ -197,7 +203,7 @@ export function createTablePreview(host: HTMLElement) {
   let prevHuT = 2;
   let stormKey = '';
   let prevStormT = 2;
-  scene.add(hu3d.group, hu3d.fullJi.root, basicHu3d.group, multiPaoStorm.group);
+  scene.add(hu3d.group, catchStage.group, basicHu3d.group, multiPaoStorm.group);
   let coins: ReturnType<typeof createScoreCoins> | undefined,
     coinKey = '';
   const score = ids.map(() => scoreLabel());
@@ -243,7 +249,7 @@ export function createTablePreview(host: HTMLElement) {
     windPower: number = MATCH_WIND_POWER,
   ) {
     const settlement = c.group === '翻鸡与结算',
-      scorePhase = ['分', '收', '鸡杠分', '杠分', '结', '查', '查收'].includes(c.art);
+      scorePhase = ['分', '收', '鸡杠分', '杠分', '结', '查收'].includes(c.art);
     const a = point(actor, 3.25, 0.65),
       b = point(source, 3.25, 0.65);
     const blend = smooth(t, 0.08, 0.52);
@@ -262,22 +268,23 @@ export function createTablePreview(host: HTMLElement) {
     const winWorldTarget = new T.Vector3(winLocalX, TILE_D / 2, 5.1).applyAxisAngle(
       T.Object3D.DEFAULT_UP, actorYaw,
     );
-    const dim = hu3d.update(c.id, t, actor, source, cueCard, rob ? {
+    let activeDim = hu3d.update(c.id, t, actor, source, cueCard, rob ? {
       origin: kongs[source][3].getWorldPosition(new T.Vector3()),
       target: { position: winWorldTarget, scale: 1 },
       power: windPower,
     } : undefined);
-    hu3d.fullJi.update(t, c.id === 'fullJi' ? [{ side: actor as TableSide, cards: [cueCard] }] : []);
-    let activeDim = dim;
-    finish.time.value = t * c.seconds;
+    const unlucky = c.id === 'unluckyJi';
+    const full = c.id === 'fullJi';
+    const gold = c.id === 'gold';
+    const catchPhase = unlucky || full || c.id === 'catch';
+    const goldCatch = sequence === '抢杠结算';
+    const unluckyCard: Card = { suit: 'tong', rank: 5 };
     if (coins) coins.coins.visible = false;
     pieces.group.visible = false;
     basicHu3d.group.visible = false;
     multiPaoStorm.group.visible = false;
     winTileExtra.visible = false;
     secondWinTileExtra.visible = false;
-
-    moving.forEach((p) => (p.visible = false));
 
     score.forEach((s) => (s.sprite.visible = false));
     const basicHu = c.id === 'self' || c.id === 'win';
@@ -296,6 +303,31 @@ export function createTablePreview(host: HTMLElement) {
     const duel = after || rob;
     const layoutKey = c.id + sequence + actor + (duel ? source + view + (rob ? windPower : blastLevel + blastPower) : '');
     if (layoutKey !== handSignature) {
+      session?.close();
+      session = undefined;
+      if (gold || c.id === 'flip' || c.id === 'flipped' || c.id === 'chicken') {
+        session = catchStage.startFanJi(
+          gold ? { suit: 'tiao', rank: 9 } : fanCards[1],
+          gold ? [goldCard] : c.id === 'flipped' ? [] : c.id === 'chicken' ? [fanCards[0]] : fanCards,
+          gold ? [goldCard] : [],
+          value => { settlementDim = value; },
+        );
+      } else if (c.id === 'drawPattern') {
+        session = catchStage.startScore(
+          { id: 0, kind: 'score_pattern', settlement: draw, player: 0, card: seven },
+          id => ((id + actor) % 4) as TableSide,
+          camera,
+          value => { settlementDim = value; },
+        ) ?? undefined;
+      } else if (catchPhase) {
+        session = catchStage.startCatchJi(
+          unlucky ? [unluckyCard] : full || sequence === '素瓜豆结算' ? [] : goldCatch ? [goldCard] : fanCards,
+          goldCatch ? [goldCard] : [],
+          () => caught,
+          full ? [{ side: actor as TableSide, cards: [cueCard] }] : [],
+          unlucky ? [actor as TableSide] : [],
+        );
+      }
       if (c.id === 'bu') pieces.setCard(cueCard);
       else if (c.id === 'peng' || c.id === 'ming' || c.id === 'an') pieces.setCard(seven);
       shownHands = handCards.map((cards, side) => {
@@ -327,8 +359,11 @@ export function createTablePreview(host: HTMLElement) {
         });
       });
       kongs.forEach((row, side) => row.forEach((m, i) => {
-        m.visible = duel && side === source && (!rob || i < 3);
-        if (m.visible) m.material = factory.getMaterials(rob ? cueCard : { suit: 'tong', rank: 5 });
+        m.visible = (duel && side === source && (!rob || i < 3)) || (unlucky && side === actor);
+        if (m.visible) {
+          const base = factory.getMaterials(rob ? cueCard : unluckyCard);
+          m.material = unlucky ? finish.apply(base, 'chicken_reverse') : base;
+        }
       }));
       // 样局的牌已在旋转过的座位组里，所以模拟直接使用局部坐标。
       blast = duel
@@ -358,7 +393,7 @@ export function createTablePreview(host: HTMLElement) {
     hands.forEach((h, s) =>
       h.forEach((p, i) => {
         p.visible = !(s === actor && (single ? i !== 0 : takes && i >= 13 - takes));
-        if (duel && s === source && i >= 10) p.visible = false;
+        if (((duel && s === source) || (unlucky && s === actor)) && i >= 10) p.visible = false;
         if (single && s === actor && i === 0) p.material = factory.getMaterials(seven);
         const isWinnerReveal = reveal && (s === actor || (isMultiWin && s === secondWinner));
         p.position.x = (i - 6) * (isWinnerReveal ? TILE_W : 0.51);
@@ -375,7 +410,7 @@ export function createTablePreview(host: HTMLElement) {
     );
 
     // 胡牌者最右侧单独陈列带间距的胡牌张（一炮多响时两家胡牌者同时在最右侧亮出胡牌张）
-    if (reveal && !rob && c.id !== 'fullJi') {
+    if (reveal && !rob && !unlucky && c.id !== 'fullJi' && !c.id.startsWith('draw')) {
       winTileExtra.visible = true;
       winTileExtra.material = factory.getMaterials(cueCard);
       winTileExtra.rotation.set(-Math.PI / 2, actorYaw, 0, 'YXZ');
@@ -421,15 +456,6 @@ export function createTablePreview(host: HTMLElement) {
       seaBlendOverride: c.art === '月' ? seaLoopBlend : null,
     });
     table.tick(seaElapsed);
-    function flight(i: number, start: T.Vector3, end: T.Vector3, u: number, card: Card = seven) {
-      const p = moving[i];
-      p.visible = true;
-      p.material = factory.getMaterials(card);
-      p.position.lerpVectors(start, end, u);
-      p.position.y += Math.sin(Math.PI * u) * 0.85;
-      p.rotation.set(-Math.PI / 2 + 0.38 * Math.sin(u * Math.PI), 0, 0);
-      return p;
-    }
     const basic = c.group === '基础动作';
     if (basic) {
       const action = basicHu || isMultiWin ? '胡' : c.id === 'peng' ? '碰' : '杠';
@@ -485,54 +511,30 @@ export function createTablePreview(host: HTMLElement) {
         if (top && from !== target) mesh.position.y += 0.15 * Math.sin(u * Math.PI);
       }
     }
-    key.intensity = 1.65 * (1 - activeDim * 0.9);
-    hemi.intensity = 1.75 * (1 - activeDim * 0.92);
-    (scene.background as T.Color).copy(baseBg).lerp(dimBg, activeDim);
-    if (['翻', '金翻', '单翻', '揭'].includes(c.art)) {
-      const origin = new T.Vector3(0, 0.75, 0);
-      const values =
-        c.art === '金翻' ? [9, 1] : c.art === '单翻' ? [5] : c.art === '揭' ? [6] : [5, 4, 5, 6];
-      values.forEach((rank, i) => {
-        const start = i === 0 ? 0 : (0.7 + (i - 1) * 0.08) / c.seconds;
-        const u = smooth(t, start, start + 0.26);
-        const pos = origin.clone();
-        pos.x = (i - (values.length - 1) / 2) * 0.62;
-        const p = flight(i, origin, pos, u, { rank, suit: c.art === '金翻' ? 'tiao' : 'wan' });
-        p.visible = t >= start;
-        p.rotation.x = Math.PI / 2 - Math.PI * u;
-        if (c.art === '金翻' && i)
-          p.material = finish.apply(factory.getMaterials({ rank, suit: 'tiao' }), 'chicken_gold');
-      });
-    }
-    if (c.id === 'catch') {
-      let count = 0;
-      hands.forEach((h, side) =>
-        h.forEach((mesh, i) => {
+    if (session) {
+      caught = full || unlucky ? 4 : 0;
+      if (c.id === 'catch') {
+        hands.forEach((row, side) => row.forEach((mesh, i) => {
           const card = shownHands[side][i];
           const base = factory.getMaterials(card);
           mesh.material = base;
           if (t < side * 0.12 || side === 1) return;
-          if ((card.rank === 1 && card.suit === 'tiao') || (card.rank === 8 && card.suit === 'tong')) {
-            mesh.material = finish.apply(base, 'chicken_chang');
-            count++;
-          }
-        }),
-      );
-      // 四家明牌提供可直接对照的反赔、普通、特殊和金鸡样张。
-      const samples = ['chicken_chang', 'chicken_reverse', 'chicken_chong', 'chicken_gold'] as const;
-      for (let i = 0; i < 4; i++) {
-        const card: Card = { rank: i === 2 ? 8 : 1, suit: i === 2 ? 'tong' : 'tiao' };
-        const pos = point(i, 3, 0.21);
-        const mesh = flight(i, pos, pos, 1, card);
-        if (t >= i * 0.12) {
-          mesh.material = finish.apply(factory.getMaterials(card), samples[i]);
-          count++;
-        }
+          const chang = (card.rank === 1 && card.suit === 'tiao') || (card.rank === 8 && card.suit === 'tong');
+          const fan = !goldCatch && sequence !== '素瓜豆结算' && card.suit === 'wan'
+            && fanCards.some(f => f.rank === card.rank);
+          if (!chang && !fan) return;
+          const lit = goldCatch && card.rank === goldCard.rank && card.suit === goldCard.suit;
+          mesh.material = finish.apply(base, lit ? 'chicken_gold' : fan ? 'chicken_fan' : 'chicken_chang');
+          caught++;
+        }));
       }
-      score[0].sprite.visible = true;
-      score[0].sprite.position.set(0, 1.12, 0);
-      score[0].set('捉鸡 ' + count);
+      const elapsed = (c.id === 'chicken' ? 1460 : 0) + t * c.seconds * 1000;
+      session.render(elapsed);
     }
+    activeDim = Math.max(settlementDim, activeDim);
+    key.intensity = 1.65 * (1 - activeDim * 0.9);
+    hemi.intensity = 1.75 * (1 - activeDim * 0.92);
+    (scene.background as T.Color).copy(baseBg).lerp(dimBg, activeDim);
     if (scorePhase) {
       const drawn = c.id.startsWith('draw'),
         r = drawn
@@ -596,7 +598,8 @@ export function createTablePreview(host: HTMLElement) {
     if (blast) {
       blast.update(t);
       blast.draw(() => renderer.render(scene, camera));
-    } else hu3d.render(renderer, scene);
+    } else if (catchStage.flip.root.visible) catchStage.flip.draw(renderer, scene, camera, walls[actor][7]);
+    else hu3d.render(renderer, scene);
   }
   return { render, resize, setView };
 }

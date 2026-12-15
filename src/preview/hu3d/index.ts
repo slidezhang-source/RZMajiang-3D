@@ -3,6 +3,7 @@ import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { Hu3DMaterials } from './materials';
 import type { RobFlight } from './robWind';
+import { createUnluckyJi } from './unluckyJi';
 import { createFullJi } from './fullJi';
 import { createFeaturedHu } from './featuredHu';
 import { CinematicStage } from './cinematicStage';
@@ -27,6 +28,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
   const stage = new CinematicStage(materials);
   const specialHus = createSpecialHuEffects(materials, tileFactory, camera);
   const chickens = createChickenEffects(materials, tileFactory);
+  const unluckyJi = createUnluckyJi(materials, tileFactory, camera);
   const fullJi = createFullJi(materials, tileFactory, camera);
 
   group.add(world.root, featured.root, specialHus.root, chickens.root, stage.group);
@@ -34,6 +36,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
   return {
     group,
     fullJi,
+    unluckyJi,
     render(renderer: T.WebGLRenderer, scene: T.Scene) {
       world.render(renderer, scene, group);
     },
@@ -97,6 +100,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       specialHus.dispose();
       chickens.dispose();
       fullJi.dispose();
+      unluckyJi.dispose();
       stage.dispose();
       materials.dispose();
     },

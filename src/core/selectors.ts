@@ -60,6 +60,8 @@ export interface SettlementVisualDerived {
   chickenHighlightRules: ChickenHighlightRules | null;
   highlightMode: ChickenHighlightMode;
   fullJiSeats: FullJiSeat[];
+  unluckyJiSides: TableSide[];
+  revealedChickens: Card[];
 }
 
 /** 将玩家逻辑 ID 映射为 3D 牌桌四向方位（自动适配四人 / 三丁拐三人 / 二丁拐两人） */
@@ -317,15 +319,32 @@ function fullJiSeats(state: UIState, rules: ChickenHighlightRules): FullJiSeat[]
   return seats;
 }
 
+// 按结算听牌状态判断，不以是否报听代替。多个碰杠同时命中也只演一次。
+function unluckyJiSides(state: UIState, rules: ChickenHighlightRules): TableSide[] {
+  const ids = state.players.map((p) => p.id);
+  const matches = (card: Card) => rules.fanKeys.has(cardKey(card));
+  const sides: TableSide[] = [];
+  for (const player of state.players) {
+    if (rules.tingStatus[player.id] !== false) continue;
+    const cards = state.settlement?.playerCards?.[player.id];
+    const peng = cards?.pengArea ?? player.pengCards;
+    const gang = cards?.gangArea ?? player.gangEntries;
+    if (peng.some(matches) || gang.some((entry) => entry.cards.some(matches))) {
+      sides.push(resolveTableSide(ids, state.selfPlayerId, player.id));
+    }
+  }
+  return sides;
+}
+
 export function computeSettlementVisuals(state: UIState): SettlementVisualDerived {
   const hasSettlement = Boolean(state.settlement);
   const settlementReady = shouldShowSettlement(hasSettlement, true, state.gameEffects);
 
   let chickenHighlightRules: ChickenHighlightRules | null = null;
-  if (state.settlement) {
-    const result = state.settlement;
-    const fanPaiJiCards = result.fanPaiJiCards ?? (result.fanPaiJi ? [result.fanPaiJi] : []);
-    if (result.huPlayer !== null && (result.flippedCard || fanPaiJiCards.length > 0 || (result.changJiCards?.length ?? 0) > 0)) {
+  const result = state.settlement;
+  const fanCards = result?.fanPaiJiCards ?? (result?.fanPaiJi ? [result.fanPaiJi] : []);
+  if (result) {
+    if (result.huPlayer !== null && (result.flippedCard || fanCards.length > 0 || (result.changJiCards?.length ?? 0) > 0)) {
       chickenHighlightRules = buildChickenHighlightRules(result, state.specialChicken);
     }
   }
@@ -334,13 +353,22 @@ export function computeSettlementVisuals(state: UIState): SettlementVisualDerive
     ? chickenHighlightMode(Boolean(chickenHighlightRules), state.gameEffects)
     : null;
 
+  const catchRules = highlightMode === 'animated' && chickenHighlightRules?.enabled
+    ? chickenHighlightRules : null;
+  // 翻鸡与捉鸡使用同一份结果，常鸡仍参与全桌计数和高亮。
+  const revealedChickens = chickenHighlightRules?.enabled
+    ? fanCards.filter((card) => {
+        const key = cardKey(card);
+        return !chickenHighlightRules.changKeys.has(key) || chickenHighlightRules.goldKeys.has(key);
+      })
+    : [];
   return {
     hasSettlement,
     settlementReady,
     chickenHighlightRules,
     highlightMode,
-    fullJiSeats: highlightMode === 'animated' && chickenHighlightRules
-      ? fullJiSeats(state, chickenHighlightRules)
-      : [],
+    fullJiSeats: catchRules ? fullJiSeats(state, catchRules) : [],
+    unluckyJiSides: catchRules ? unluckyJiSides(state, catchRules) : [],
+    revealedChickens,
   };
 }

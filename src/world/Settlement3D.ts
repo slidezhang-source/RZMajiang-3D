@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { createWallFlip } from './WallFlip';
+import type { createUnluckyJi } from '../preview/hu3d/unluckyJi';
 import { cardEq, type Card } from '@engine/types/card';
 import type { PlayerId } from '@engine/types/game';
 import type { GameEffect } from '@rz-client/state/gameReducer';
@@ -15,9 +17,10 @@ import {
   visibleScoreValues,
   type ScoreStage,
 } from '@rz-client/components/SettlementScoreEffect';
-import { CATCH_JI_ANIMATION_MS } from '@rz-client/components/gameEffectConfig';
+import { CATCH_JI_ANIMATION_MS, SCORE_STAGE_DURATION_MS } from '@rz-client/components/gameEffectConfig';
 import type { createFullJi } from '../preview/hu3d/fullJi';
 import type { FullJiSeat, TableSide } from '../core/types';
+import { RAIN_DIM, SeatRain } from './SeatRain';
 import { SIDE_ROTATIONS } from './TableEnvironment';
 import { RoundedTileFactory } from './RoundedTileFactory';
 import { ChickenFinish } from './ChickenFinish';
@@ -184,37 +187,14 @@ function drawSubBadge(
   ctx.fillText(text, w / 2, h / 2 + 1, w - 36);
 }
 
-function createGoldGlowTex() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
-  g.addColorStop(0, 'rgba(255, 232, 165, 0.92)');
-  g.addColorStop(0.35, 'rgba(244, 195, 92, 0.48)');
-  g.addColorStop(0.75, 'rgba(218, 145, 52, 0.14)');
-  g.addColorStop(1, 'rgba(218, 145, 52, 0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new T.CanvasTexture(c);
-  tex.colorSpace = T.SRGBColorSpace;
-  return tex;
-}
-
 /**
  * 纯 3D 结算阶段演出控制器：
  * 接管 翻鸡 / 捉鸡 / 牌型分 / 鸡杠分 / 两两金币收付 的全部桌面视觉，零 2D DOM 遮挡。
  */
 export class Settlement3DStage {
   readonly group = new T.Group();
-  private readonly goldGlowTex = createGoldGlowTex();
-  private readonly goldHaloGeo = new T.TorusGeometry(0.42, 0.022, 12, 48);
-  private readonly goldHaloMat = new T.MeshBasicMaterial({
-    color: 0xffd778,
-    transparent: true,
-    opacity: 0.9,
-  });
-  private readonly goldSpot = new T.SpotLight(0xffe7ab, 0, 18, 0.44, 0.6, 1.2);
+  readonly flip: ReturnType<typeof createWallFlip>;
+  private readonly drawRain: SeatRain[] = [];
   private readonly scanRingGeo = new T.RingGeometry(0.86, 1.0, 64);
   private readonly scanRingMat = new T.MeshBasicMaterial({
     color: 0xf4cf76,
@@ -230,12 +210,12 @@ export class Settlement3DStage {
   constructor(
     private readonly tileFactory: RoundedTileFactory,
     private readonly chickenFinish: ChickenFinish,
-    private readonly coinAssets: PlayerCoinStacks['assets'],
+    private readonly coinAssets: PlayerCoinStacks['assets'] | undefined,
     private readonly fullJi: ReturnType<typeof createFullJi>,
+    private readonly unluckyJi: ReturnType<typeof createUnluckyJi>,
   ) {
-    this.goldSpot.position.set(0, 7.6, 1.4);
-    this.goldSpot.target.position.set(0, 0.35, -0.1);
-    this.group.add(this.goldSpot, this.goldSpot.target);
+    this.flip = createWallFlip(tileFactory, chickenFinish);
+    this.group.add(this.flip.root);
     this.group.visible = false;
   }
 
@@ -246,7 +226,7 @@ export class Settlement3DStage {
   private clearActive(): void {
     this.activeSession?.close();
     this.activeSession = null;
-    this.goldSpot.intensity = 0;
+    this.flip.close();
     this.group.visible = false;
   }
 
@@ -258,163 +238,21 @@ export class Settlement3DStage {
     onDim?: (dim: number) => void,
   ) {
     this.clearActive();
-    const sessionGroup = new T.Group();
-    this.group.add(sessionGroup);
     this.group.visible = true;
-
-    const cards = [flippedCard, ...chickenCards];
-    const isGold = goldCards.length > 0;
-    const meshes: T.Mesh[] = [];
-    const goldRings: { halo: T.Mesh; disc: T.Mesh }[] = [];
-
-    cards.forEach((c, i) => {
-      const base = this.tileFactory.getMaterials(c);
-      const tileIsGold = i > 0 && goldCards.some((g) => cardEq(g, c));
-      const mesh = new T.Mesh(
-        this.tileFactory.geometry,
-        tileIsGold ? this.chickenFinish.apply(base, 'chicken_gold') : base,
-      );
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.visible = false;
-      sessionGroup.add(mesh);
-      meshes.push(mesh);
-
-      if (tileIsGold) {
-        const halo = new T.Mesh(this.goldHaloGeo, this.goldHaloMat);
-        halo.rotation.x = Math.PI / 2;
-        halo.visible = false;
-        const discMat = new T.MeshBasicMaterial({
-          map: this.goldGlowTex,
-          transparent: true,
-          opacity: 0.85,
-          depthWrite: false,
-          blending: T.AdditiveBlending,
-        });
-        const disc = new T.Mesh(new T.PlaneGeometry(1.5, 1.5), discMat);
-        disc.rotation.x = -Math.PI / 2;
-        disc.visible = false;
-        sessionGroup.add(disc, halo);
-        goldRings.push({ halo, disc });
-      }
-    });
-
-    const title = createSpritePlaque(640, 140, 2.8, 0.62, 14);
-    title.sprite.position.set(0, 1.48, -0.35);
-    title.setText(isGold ? 'gold-title' : 'fan-title', (ctx, w, h) =>
-      drawTitleBanner(ctx, w, h, isGold ? '翻 出 金 鸡' : chickenCards.length > 0 ? '翻 牌 鸡' : '翻 牌', 'gold'),
-    );
-    sessionGroup.add(title.sprite);
-
-    const srcTag = createSpritePlaque(256, 80, 0.96, 0.3, 14);
-    srcTag.setText('src', (ctx, w, h) =>
-      drawSubBadge(ctx, w, h, '翻牌', '#f3e5bd', 'rgba(18, 46, 40, 0.88)'),
-    );
-    srcTag.sprite.visible = false;
-    sessionGroup.add(srcTag.sprite);
-
-    const chickenTag = createSpritePlaque(280, 84, 1.08, 0.32, 14);
-    chickenTag.setText(isGold ? 'gold-tag' : 'ji-tag', (ctx, w, h) =>
-      drawSubBadge(
-        ctx,
-        w,
-        h,
-        isGold ? '金鸡' : '翻牌鸡',
-        isGold ? '#ffe394' : '#b7f0d6',
-        isGold ? 'rgba(66, 36, 12, 0.9)' : 'rgba(16, 48, 40, 0.88)',
-      ),
-    );
-    chickenTag.sprite.visible = false;
-    sessionGroup.add(chickenTag.sprite);
-
-    const origin = new T.Vector3(0, 0.82, 0.25);
-    const dest = new T.Vector3();
-    let closed = false;
-
     const session = {
       render: (elapsedMs: number) => {
-        if (closed) return;
-        this.chickenFinish.time.value = elapsedMs / 1000;
-
-        if (isGold) {
-          const env = smooth(elapsedMs, 0, 420);
-          onDim?.(0.76 * env);
-          this.goldSpot.intensity = 42 * env;
-        }
-
-        const count = cards.length;
-        const gap = count > 2 ? 0.72 : 0.84;
-        const firstChickenDelay = 620;
-        let ringIdx = 0;
-
-        cards.forEach((c, i) => {
-          const mesh = meshes[i];
-          const start = i === 0 ? 0 : firstChickenDelay + (i - 1) * 140;
-          if (elapsedMs < start) {
-            mesh.visible = false;
-            return;
-          }
-          mesh.visible = true;
-          const u = smooth(elapsedMs, start, start + 480);
-          const x = (i - (count - 1) / 2) * gap;
-          dest.set(x, 0.26, -0.1);
-          mesh.position.lerpVectors(origin, dest, u);
-          mesh.position.y += Math.sin(Math.PI * u) * 0.92;
-          mesh.rotation.set(Math.PI / 2 - Math.PI * u, 0, 0);
-
-          const tileIsGold = i > 0 && goldCards.some((g) => cardEq(g, c));
-          mesh.scale.setScalar(
-            tileIsGold ? 1.24 + 0.05 * Math.sin(elapsedMs * 0.008) : 1.15,
-          );
-
-          if (i === 0) {
-            srcTag.sprite.visible = u > 0.35;
-            srcTag.sprite.position.set(x, 0.22, 0.45);
-          }
-
-          if (tileIsGold && goldRings[ringIdx]) {
-            const { halo, disc } = goldRings[ringIdx++];
-            const appear = smooth(elapsedMs, start + 180, start + 520);
-            halo.visible = disc.visible = appear > 0.02;
-            halo.position.set(x, 0.06, -0.1);
-            halo.rotation.z = elapsedMs * 0.0024;
-            halo.scale.setScalar(0.85 + 0.12 * Math.sin(elapsedMs * 0.006));
-            disc.position.set(x, 0.04, -0.1);
-            disc.scale.setScalar(1.1 + 0.14 * Math.sin(elapsedMs * 0.005));
-          }
-        });
-
-        if (count > 1 && elapsedMs >= firstChickenDelay + 140) {
-          chickenTag.sprite.visible = true;
-          const avgX = (((1 + (count - 1)) / 2) - (count - 1) / 2) * gap;
-          chickenTag.sprite.position.set(avgX, 0.22, 0.45);
-        } else {
-          chickenTag.sprite.visible = false;
-        }
-
-        const titleEnv = smooth(elapsedMs, 80, 340);
-        title.sprite.material.opacity = titleEnv;
-        title.sprite.position.y = 1.44 + (1 - titleEnv) * 0.14;
+        if (this.activeSession !== session) return;
+        const dim = this.flip.update(elapsedMs, flippedCard, chickenCards, goldCards);
+        onDim?.(dim);
       },
       close: () => {
-        if (closed) return;
-        closed = true;
+        if (this.activeSession !== session) return;
+        this.flip.close();
         onDim?.(0);
-        this.goldSpot.intensity = 0;
-        title.dispose();
-        srcTag.dispose();
-        chickenTag.dispose();
-        for (const r of goldRings) {
-          (r.disc.geometry as T.BufferGeometry).dispose();
-          (r.disc.material as T.Material).dispose();
-        }
-        sessionGroup.removeFromParent();
-        if (this.activeSession === session) {
-          this.activeSession = null;
-          this.group.visible = false;
-        }
+        this.activeSession = null;
+        this.group.visible = false;
       },
     };
-
     this.activeSession = session;
     return session;
   }
@@ -425,6 +263,7 @@ export class Settlement3DStage {
     goldCards: Card[],
     getCaughtCount: () => number,
     fullJiSeats: FullJiSeat[],
+    unluckyJiSides: TableSide[],
   ) {
     this.clearActive();
     const sessionGroup = new T.Group();
@@ -432,6 +271,7 @@ export class Settlement3DStage {
     this.group.visible = true;
 
     if (fullJiSeats.length) sessionGroup.add(this.fullJi.root);
+    if (unluckyJiSides.length) sessionGroup.add(this.unluckyJi.root);
     const ring = new T.Mesh(this.scanRingGeo, this.scanRingMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
@@ -442,7 +282,7 @@ export class Settlement3DStage {
     jiCards.forEach((c, i) => {
       const base = this.tileFactory.getMaterials(c);
       const isGold = goldCards.some((g) => cardEq(g, c));
-      const mat = this.chickenFinish.apply(base, isGold ? 'chicken_gold' : 'chicken_chang');
+      const mat = this.chickenFinish.apply(base, isGold ? 'chicken_gold' : 'chicken_fan');
       const mesh = new T.Mesh(this.tileFactory.geometry, mat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.position.set((i - (jiCards.length - 1) / 2) * gap, 0.34, -0.05);
@@ -469,7 +309,9 @@ export class Settlement3DStage {
         if (closed) return;
         this.chickenFinish.time.value = elapsedMs / 1000;
 
-        if (fullJiSeats.length) this.fullJi.update(elapsedMs / CATCH_JI_ANIMATION_MS, fullJiSeats);
+        const progress = elapsedMs / CATCH_JI_ANIMATION_MS;
+        if (fullJiSeats.length) this.fullJi.update(progress, fullJiSeats);
+        if (unluckyJiSides.length) this.unluckyJi.update(progress, unluckyJiSides);
 
         // 扫桌探测光环（两次脉冲扫向四家桌面鸡牌）
         const cycle = (elapsedMs % 1350) / 1350;
@@ -497,6 +339,7 @@ export class Settlement3DStage {
         title.dispose();
         countBadge.dispose();
         this.fullJi.root.removeFromParent();
+        this.unluckyJi.root.removeFromParent();
         sessionGroup.removeFromParent();
         if (this.activeSession === session) {
           this.activeSession = null;
@@ -513,6 +356,8 @@ export class Settlement3DStage {
   startScore(
     effect: GameEffect,
     seatOfPlayer: (id: PlayerId) => TableSide,
+    camera: T.PerspectiveCamera,
+    onDim: (dim: number) => void,
     onCoinDeltas?: (deltas: Record<PlayerId, number>) => void,
   ) {
     this.clearActive();
@@ -538,11 +383,14 @@ export class Settlement3DStage {
         ? [effect.player]
         : seatOrder(effect.player, activePlayers);
 
+    const checkingDraw = result.paymentType === 'liuju' && effect.kind === 'score_pattern';
+    const rainSides: TableSide[] = [];
     const plaques = new Map<PlayerId, SpritePlaque>();
     const seatSides = new Map<PlayerId, TableSide>();
     for (const pid of displayedPlayers) {
       const side = seatOfPlayer(pid);
       seatSides.set(pid, side);
+      if (checkingDraw && result.tingStatus[pid] === false) rainSides.push(side);
       const angle = SIDE_ROTATIONS[side];
       const plaque = createSpritePlaque(520, 168, 2.35, 0.76, 14);
       plaque.sprite.position.set(Math.sin(angle) * 3.15, 1.28, Math.cos(angle) * 3.15);
@@ -550,6 +398,13 @@ export class Settlement3DStage {
       sessionGroup.add(plaque.sprite);
       plaques.set(pid, plaque);
     }
+
+    const showers = rainSides.map((side, index) => {
+      const rain = (this.drawRain[index] ??= new SeatRain());
+      rain.root.rotation.y = SIDE_ROTATIONS[side];
+      sessionGroup.add(rain.root);
+      return rain;
+    });
 
     const header = createSpritePlaque(640, 140, 2.7, 0.6, 14);
     header.sprite.position.set(0, 1.48, 0);
@@ -577,6 +432,15 @@ export class Settlement3DStage {
       render: (elapsedMs: number) => {
         if (closed) return;
 
+        if (showers.length) {
+          const t = elapsedMs / SCORE_STAGE_DURATION_MS;
+          const fade = smooth(t, 0, 0.1) * (1 - smooth(t, 0.82, 1));
+          // 多家未听时错开雨滴相位，整桌光照只调整一次。
+          showers.forEach((rain, index) => {
+            rain.update(t, camera, elapsedMs / 1000 + index * 0.083, fade);
+          });
+          onDim(RAIN_DIM * fade);
+        }
         if (coins) {
           coins.coins.visible = true;
           coins.update(elapsedMs);
@@ -663,6 +527,8 @@ export class Settlement3DStage {
       close: () => {
         if (closed) return;
         closed = true;
+        for (const rain of showers) rain.root.removeFromParent();
+        if (showers.length) onDim(0);
         coins?.dispose();
         header.dispose();
         for (const p of plaques.values()) p.dispose();
@@ -680,10 +546,8 @@ export class Settlement3DStage {
 
   dispose(): void {
     this.clearActive();
-    this.goldSpot.dispose();
-    this.goldGlowTex.dispose();
-    this.goldHaloGeo.dispose();
-    this.goldHaloMat.dispose();
+    this.flip.dispose();
+    for (const rain of this.drawRain) rain.dispose();
     this.scanRingGeo.dispose();
     this.scanRingMat.dispose();
     this.group.removeFromParent();

@@ -8,8 +8,8 @@ const { sin, cos, PI } = Math;
 // 两路的交点交替走上下层，前端沿结路推进，末端随收紧动作摆动。
 function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial) {
   const path = [
-    [2.92, -0.25, -0.34],
-    [2.43, 0.14, -0.31],
+    [3.42, -0.19, -0.34],
+    [2.76, 0.14, -0.31],
     [1.89, 0.06, -0.38],
     [1.51, -0.33, -0.31],
     [0.94, -0.47, -0.29],
@@ -58,17 +58,24 @@ function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial) {
   root.add(tip);
   return (t: number) => {
     const feed = smooth(t, 0.18, 0.44);
-    const weave = smooth(t, 0.36, 0.79);
+    const weave = smooth(t, 0.34, 0.69);
     const end = Math.min(segments, Math.floor(segments * (0.24 * feed + 0.76 * weave)));
     strip.visible = end > 0;
     tip.visible = end > 0 && end < segments;
-    const loose = 1 - smooth(t, 0.33, 0.74);
+    const wind = smooth(t, 0.53, 0.7);
+    const gust = 0.3 + 0.15 * sin(23 * t);
     for (let i = 0; i <= end; i++) {
       const point = samples[i].copy(knots[i]);
-      const tail = 1 - smooth(i / segments, 0, 0.24);
+      const tail = 1 - smooth(i / segments, 0, 0.188);
       point.x += side * (1 - feed) * 1.45;
-      point.y += tail * (0.36 * loose + 0.15) * sin(17 * t + i * 0.096);
-      point.z += tail * 0.28 * sin(14 * t + i * 0.06);
+      // 从钱孔向自由端传播的风浪，孔内和结心不受风力影响。
+      const wave = 33 * t + i * 0.146 + side * 0.82;
+      point.x += tail * wind * (0.12 * sin(wave) + 0.12 * sin(19 * t));
+      point.y +=
+        tail *
+        ((1 - wind) * 0.41 * sin(17 * t + i * 0.096) +
+          wind * (gust * sin(wave) + 0.14 * sin(17 * t + i * 0.21)));
+      point.z += tail * (0.28 * sin(14 * t + i * 0.06) + wind * 0.22 * cos(wave));
     }
     tip.position.copy(samples[end]);
     for (let i = 0; i <= end; i++) {
@@ -135,8 +142,8 @@ export function doubleHappiness(root: T.Group, p: Palette) {
   return (t: number, actor: number) => {
     const yaw = (actor * PI) / 2;
     const enter = smooth(t, 0.01, 0.185),
-      exit = 1 - smooth(t, 0.878, 1);
-    const knot = smooth(t, 0.72, 0.83);
+      exit = 1 - smooth(t, 0.917, 1);
+    const knot = smooth(t, 0.64, 0.72);
     const radius = actor === 2 ? 2.74 : 3.13;
     root.position.set(radius * sin(yaw), 1.24 + 0.08 * sin(9 * t), radius * cos(yaw));
     art.rotation.set(-0.86 + 0.065 * sin(9 * t), 0.08 * cos(8 * t), 0.028 * sin(t * 11));
@@ -152,6 +159,8 @@ export function doubleHappiness(root: T.Group, p: Palette) {
       disc.scale.setScalar(0.84 * enter);
       fringe.scale.setScalar(0.72 * smooth(t, 0.54, 0.765));
       fringe.rotation.z = side * (0.22 * sin(t * 17) + 0.28) * (1 - 0.74 * knot);
+      fringe.rotation.z += knot * (0.24 * sin(22 * t + side * 0.47) + 0.09 * sin(37 * t));
+      fringe.rotation.x = knot * 0.19 * cos(21 * t + side);
       stitch(t);
     }
   };

@@ -1,7 +1,8 @@
+import { fanJiDuration } from '../world/WallFlip';
 import { BLOSSOM_SECONDS } from './hu3d/blossomGarden';
 import { KONG_DUEL_SECONDS } from '../world/KongBlast';
 import { STORM_SECONDS } from '../world/stormTimeline';
-import { CATCH_JI_ANIMATION_MS, GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
+import { CATCH_JI_ANIMATION_MS, GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE, SCORE_STAGE_DURATION_MS } from '@rz-client/components/gameEffectConfig';
 import { seatCues, tableCues, worldSeconds } from './hu3d/bigHandEffects';
 
 export interface Cue {
@@ -54,11 +55,12 @@ add('大牌牌型', [
   ['breakBell', '杀报胡', '碎铃', 2, true],
 ]);
 add('翻鸡与结算', [
-  ['flip', '普通翻鸡', '翻', 2.16],
-  ['gold', '翻出金鸡', '金翻', 4],
-  ['flipped', '翻牌 · 单阶段', '单翻', 1.3],
-  ['chicken', '揭鸡 · 单阶段', '揭', 1.3],
+  ['flip', '普通翻鸡', '翻', fanJiDuration(3, false) / 1000],
+  ['gold', '翻出金鸡', '金翻', fanJiDuration(1, true) / 1000],
+  ['flipped', '翻牌 · 单阶段', '单翻', 1.5],
+  ['chicken', '揭鸡 · 单阶段', '揭', 1.64],
   ['catch', '全桌捉鸡', '捉', CATCH_JI_ANIMATION_MS / 1000],
+  ['unluckyJi', '倒霉鸡', '烤鸡', CATCH_JI_ANIMATION_MS / 1000],
   ['fullJi', '满鸡', '满鸡', CATCH_JI_ANIMATION_MS / 1000],
   ['plain', '素瓜豆', '素', 1.8],
   ['pattern', '胡牌牌型分', '分', 1.5],
@@ -66,7 +68,7 @@ add('翻鸡与结算', [
   ['both', '四家鸡杠分', '鸡杠分', 1.5],
   ['gangScore', '杠分 · 单阶段', '杠分', 1.5],
   ['transfer', '鸡杠两两结算', '结', 2.9],
-  ['drawPattern', '流局查叫', '查', 1.5],
+  ['drawPattern', '流局查叫', '查', SCORE_STAGE_DURATION_MS / 1000],
   ['drawCollect', '流局两两收付', '查收', 2.9],
 ]);
 export const catalog = cues;

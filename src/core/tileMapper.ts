@@ -525,7 +525,6 @@ export class TileIdentityTracker {
     }
 
     // --- 4. 四边双层 3D 牌墙 ---
-    // 翻鸡仪式已恢复为原版 2D FanJiSequence 弹窗，此处不再从牌墙抽出一张悬停在桌面中央
     const totalDeckSize = (state.gameRules?.allowedSuits.length ?? 3) * 36;
     const wallCount = Math.max(0, Math.min(totalDeckSize, state.wallRemaining));
     drafts.push(...this.wallDrafts(totalDeckSize, wallCount, interaction.seaActive));

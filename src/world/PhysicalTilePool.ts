@@ -60,6 +60,7 @@ export class PhysicalTilePool {
   tilesFlying = false;
   decorationsMoving = false;
   private readonly entities: TileEntity[] = [];
+  wallHead?: THREE.Group;
   private readonly latestPointer: THREE.Mesh;
   private readonly chickenFinish = new ChickenFinish();
 
@@ -442,7 +443,10 @@ export class PhysicalTilePool {
     },
   ): void {
     const activeByUid = new Map<number, PhysicalTileDescriptor>();
+    // 牌墙按边、墩、底至顶的顺序铺设，最后一张即下一张要翻的牌。
+    this.wallHead = undefined;
     for (const d of descriptors) {
+      if (d.visible && d.zone === 'wall') this.wallHead = this.entities[d.uid]?.root;
       activeByUid.set(d.uid, d);
     }
 
