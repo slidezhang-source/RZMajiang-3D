@@ -19,12 +19,3 @@ if (existsSync(tilesSrc)) {
   cpSync(tilesSrc, tilesDest, { recursive: true, force: true });
   console.log('[sync-rz-assets] 已同步麻将牌面与牌背贴图 -> public/tiles');
 }
-
-const voiceSrc = path.join(rzRoot, 'Client', 'src', 'assets', 'table-voice.wav');
-const voiceDest = path.join(rootDir, 'public', 'audio', 'table-voice.wav');
-
-if (existsSync(voiceSrc)) {
-  mkdirSync(path.dirname(voiceDest), { recursive: true });
-  cpSync(voiceSrc, voiceDest, { force: true });
-  console.log('[sync-rz-assets] 已同步牌桌语音 -> public/audio/table-voice.wav');
-}

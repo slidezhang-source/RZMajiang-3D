@@ -44,6 +44,7 @@ import {
   type StoredPlayerCoinsSession,
 } from '../core/playerCoins';
 import { resolveNextDealerFromSettlement, rollPoints, wallCut } from '../core/roundOpening';
+import { VOICE_PACK_OPTIONS, type VoicePackId } from '../core/voicePacks';
 import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
@@ -179,6 +180,10 @@ export default function Mahjong3DTable() {
     roomNames,
     selfStrategy,
     setOnlineSeatStrategy,
+    seatVoices,
+    selfVoicePack,
+    setLocalSeatVoice,
+    setOnlineSelfVoice,
     enterOnlineMode,
     exitOnlineMode,
     leaveOnlineRoom,
@@ -1487,16 +1492,65 @@ export default function Mahjong3DTable() {
           activeIds={activeIds}
           side={resolveTableSide(activeIds, state.selfPlayerId,
             (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
-          settingsContent={openPopup === 'settings' && (
-            <label>
-              牌桌界面
-              <select aria-label="牌桌界面" value={hudStyle}
-                onChange={(e) => switchHud(e.target.value as HudStyle)}>
-                <option value="paper">宣纸 · 新版</option>
-                <option value="classic">经典 · 旧版</option>
-              </select>
-            </label>
-          )}
+          settingsContent={
+            openPopup === 'settings' &&
+            (!isOnline || Boolean(seat && seat.control !== 'bot')) && (
+              <label>
+                牌桌界面
+                <select aria-label="牌桌界面" value={hudStyle}
+                  onChange={(e) => switchHud(e.target.value as HudStyle)}>
+                  <option value="paper">宣纸 · 新版</option>
+                  <option value="classic">经典 · 旧版</option>
+                </select>
+              </label>
+            )
+          }
+          settingsExtra={
+            openPopup === 'settings' &&
+            (!isOnline || Boolean(seat && seat.control !== 'bot')) && (
+              <fieldset className="rz3d-effect-settings">
+                <legend>语音播报</legend>
+                {isOnline ? (
+                  <label>
+                    我的语音
+                    <select
+                      aria-label="我的语音音色"
+                      value={seat?.voicePack ?? selfVoicePack}
+                      onChange={(e) => setOnlineSelfVoice(e.target.value as VoicePackId)}
+                    >
+                      {VOICE_PACK_OPTIONS.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  state.players.map((player) => {
+                    const label = player.id === state.selfPlayerId ? '我的语音' : player.name;
+                    return (
+                      <label key={player.id}>
+                        {label}
+                        <select
+                          aria-label={`${label}音色`}
+                          value={seatVoices[player.id]}
+                          onChange={(e) =>
+                            setLocalSeatVoice(player.id, e.target.value as VoicePackId)
+                          }
+                        >
+                          {VOICE_PACK_OPTIONS.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })
+                )}
+              </fieldset>
+            )
+          }
           shuffling={shuffling}
           dianPaoWinners={dianPaoWinners}
           chickenVisuals={settlementVisuals}

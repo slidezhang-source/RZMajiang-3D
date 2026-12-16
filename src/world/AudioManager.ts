@@ -3,7 +3,7 @@ import type { ShuffleTimeline } from './ShuffleTimeline';
 
 /**
  * 3D 牌桌物理碰撞音效合成器（Web Audio API 纯程序化温润骨牌/玉石落桌声，零外部音频负担；
- * 牌名与吃碰杠胡人声播报由原仓库 useTableVoice 负责）
+ * 牌名与碰杠报听胡自摸人声播报由 src/core/useTableVoice 负责）
  */
 export class SpatialAudioManager {
   private ctx: AudioContext | null = null;

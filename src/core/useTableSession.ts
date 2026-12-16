@@ -9,8 +9,19 @@ import { decideWithLocalAlgorithm } from '@rz-client/agent/localAlgorithmDecisio
 import { EXCHANGE_DURATION_MS } from '@rz-client/components/exchangeMotion';
 import { useGameEngine } from '@rz-client/hooks/useGameEngine';
 import { useOnlineRoomGame } from './useOnlineRoomGame';
-import { useTableVoice } from '@rz-client/hooks/useTableVoice';
+import { useTableVoice } from './useTableVoice';
+import {
+  defaultSeatVoices,
+  loadLocalSeatVoices,
+  loadSelfVoicePack,
+  normalizeVoicePack,
+  saveLocalSeatVoices,
+  saveSelfVoicePack,
+  type SeatVoicesMap,
+  type VoicePackId,
+} from './voicePacks';
 import { EMPTY_LOCAL_SCORE_LEDGER } from '@rz-client/state/localScoreLedger';
+import type { PlayerId } from '@engine/types/game';
 
 export type GameMode = 'local' | 'online';
 
@@ -78,12 +89,64 @@ export function useTableSession() {
   const online = useOnlineRoomGame(isOnline);
 
   const state = isOnline ? online.state : local.state;
-  useTableVoice(state.logEntries, gameMode);
-
   const room = online.lobby.room;
   const seat = useMemo(
     () => room?.seats.find((s) => s?.playerId === online.state.selfPlayerId) ?? undefined,
     [room?.seats, online.state.selfPlayerId],
+  );
+
+  const [selfVoicePack, setSelfVoicePackState] = useState<VoicePackId>(loadSelfVoicePack);
+  const [localSeatVoices, setLocalSeatVoicesState] = useState<SeatVoicesMap>(() =>
+    loadLocalSeatVoices(local.state.selfPlayerId),
+  );
+
+  const onlineSeatVoices = useMemo<SeatVoicesMap>(() => {
+    const fallback = defaultSeatVoices(online.state.selfPlayerId, selfVoicePack);
+    const byRoom = room?.seatVoices;
+    const resolveSeat = (id: PlayerId): VoicePackId => {
+      const fromSeat = room?.seats.find((s) => s?.playerId === id)?.voicePack;
+      return normalizeVoicePack(fromSeat ?? byRoom?.[id], fallback[id]);
+    };
+    return {
+      0: resolveSeat(0),
+      1: resolveSeat(1),
+      2: resolveSeat(2),
+      3: resolveSeat(3),
+    };
+  }, [room?.seatVoices, room?.seats, online.state.selfPlayerId, selfVoicePack]);
+
+  const seatVoices = isOnline ? onlineSeatVoices : localSeatVoices;
+  const { previewVoice } = useTableVoice({
+    logEntries: state.logEntries,
+    gameMode,
+    seatVoices,
+    restoredThroughLogId: state.restoredThroughLogId,
+  });
+
+  const setLocalSeatVoice = useCallback(
+    (playerId: PlayerId, voicePack: VoicePackId) => {
+      setLocalSeatVoicesState((prev) => {
+        const next: SeatVoicesMap = { ...prev, [playerId]: voicePack };
+        saveLocalSeatVoices(next);
+        return next;
+      });
+      if (playerId === local.state.selfPlayerId) {
+        setSelfVoicePackState(voicePack);
+        saveSelfVoicePack(voicePack);
+      }
+      previewVoice(voicePack);
+    },
+    [local.state.selfPlayerId, previewVoice],
+  );
+
+  const setOnlineSelfVoice = useCallback(
+    (voicePack: VoicePackId) => {
+      setSelfVoicePackState(voicePack);
+      saveSelfVoicePack(voicePack);
+      online.setSeatVoice(voicePack);
+      previewVoice(voicePack);
+    },
+    [online, previewVoice],
   );
 
   // 联机状态下在局内自动记录会话标记，刷新当前标签页可直接恢复牌局
@@ -242,6 +305,10 @@ export function useTableSession() {
     roomNames: isOnline ? room?.seats.map((s) => s?.nickname ?? '空座') : undefined,
     selfStrategy: seat?.strategy,
     setOnlineSeatStrategy,
+    seatVoices,
+    selfVoicePack,
+    setLocalSeatVoice,
+    setOnlineSelfVoice,
     enterOnlineMode,
     exitOnlineMode,
     leaveOnlineRoom,

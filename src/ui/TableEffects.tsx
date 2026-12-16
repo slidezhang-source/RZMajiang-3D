@@ -27,8 +27,9 @@ function readStyle() {
 }
 
 // 上游设置对话框没有 children 插槽，将控件挂到原生 dialog 内以保留焦点管理。
-function EffectSettings({ children, value, select }: {
+function EffectSettings({ children, extra, value, select }: {
   children: React.ReactNode;
+  extra?: React.ReactNode;
   value: string;
   select: (style: string) => void;
 }) {
@@ -38,20 +39,23 @@ function EffectSettings({ children, value, select }: {
     return () => slot.remove();
   }, [slot]);
   return createPortal(
-    <fieldset className="rz3d-effect-settings">
-      <legend>界面与特效</legend>
-      {children}
-      <label>
-        碰、杠、基础胡
-        <select aria-label="特效风格" value={value} onChange={(e) => select(e.target.value)}>
-          {Object.entries(styles).map(([id, name]) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-    </fieldset>,
+    <>
+      <fieldset className="rz3d-effect-settings">
+        <legend>界面与特效</legend>
+        {children}
+        <label>
+          碰、杠、基础胡
+          <select aria-label="特效风格" value={value} onChange={(e) => select(e.target.value)}>
+            {Object.entries(styles).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </fieldset>
+      {extra}
+    </>,
     slot,
   );
 }
@@ -137,6 +141,7 @@ export default function TableEffects({
   worldRef,
   side,
   settingsContent,
+  settingsExtra,
   shuffling,
   dianPaoWinners,
 }: {
@@ -151,6 +156,7 @@ export default function TableEffects({
   worldRef: React.RefObject<MahjongWorld>;
   side: TableSide;
   settingsContent: React.ReactNode;
+  settingsExtra?: React.ReactNode;
   shuffling: boolean;
   dianPaoWinners: readonly PlayerId[];
 }) {
@@ -509,6 +515,7 @@ export default function TableEffects({
       {settingsContent && (
         <EffectSettings
           value={style}
+          extra={settingsExtra}
           select={(value) => {
             current.current = value;
             setStyle(value);

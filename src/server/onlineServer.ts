@@ -32,7 +32,9 @@ import {
   normalizeRoundLimit,
   setRoomInitialCoins,
   setRoomRoundLimit,
+  setRoomSeatVoice,
 } from './roomExtensions';
+import { defaultSeatVoices, isVoicePackId } from '../core/voicePacks';
 
 installRoomExtensions();
 
@@ -62,6 +64,7 @@ const EXTENDED_COMMANDS = [
   'set_round_limit',
   'continue_series',
   'end_series',
+  'set_seat_voice',
 ] as const;
 
 export function createOnlineServer(
@@ -159,6 +162,7 @@ export function createOnlineServer(
       const payload = command.payload as CreateRoomPayload & {
         initialCoins?: unknown;
         roundLimit?: unknown;
+        voicePack?: unknown;
       };
       const room = rooms.createRoom(connection, sanitizeNickname(payload?.nickname));
       const meta = getRoomMetaState(room);
@@ -170,17 +174,23 @@ export function createOnlineServer(
       if (payload?.roundLimit !== undefined) {
         meta.roundLimit = normalizeRoundLimit(payload.roundLimit);
       }
+      if (isVoicePackId(payload?.voicePack)) {
+        meta.seatVoices = defaultSeatVoices(0, payload.voicePack);
+      }
       connection.bound = { room, playerId: 0 };
       room.announceHostBinding();
       return;
     }
     if (command.type === 'join_room') {
       assertUnbound(connection);
-      const payload = command.payload as JoinRoomPayload;
+      const payload = command.payload as JoinRoomPayload & { voicePack?: unknown };
       const room = rooms.getByCode(payload?.roomCode || '');
       if (!room) throw new Error('房间不存在');
       const binding = room.join(connection, sanitizeNickname(payload?.nickname));
       connection.bound = { room, playerId: binding.selfPlayerId };
+      if (isVoicePackId(payload?.voicePack)) {
+        setRoomSeatVoice(room, binding.selfPlayerId, payload.voicePack);
+      }
       return;
     }
     if (command.type === 'resume_room') {
@@ -236,6 +246,9 @@ export function createOnlineServer(
         break;
       case 'end_series':
         endRoomSeries(room, playerId);
+        break;
+      case 'set_seat_voice':
+        setRoomSeatVoice(room, playerId, (command.payload as { voicePack?: unknown })?.voicePack);
         break;
       case 'submit_action':
         room.submitAction(playerId, command.commandId, command.payload as SubmitActionPayload);
