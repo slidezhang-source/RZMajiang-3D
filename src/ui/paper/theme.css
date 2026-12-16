@@ -1,0 +1,936 @@
+.ink-layout {
+  --edge: clamp(16px, 2.2vw, 42px);
+  --rail: clamp(82px, 10vh, 108px);
+  --head: clamp(72px, 9vh, 98px);
+}
+.ink-hud {
+  position: relative;
+  isolation: isolate;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: var(--head) 1fr var(--rail);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  color: var(--ink);
+  background: var(--paper);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.ink-hud:before,
+:where(.ink-hud) .wash {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url('@rz-client/assets/cover-ink.jpg');
+  mix-blend-mode: multiply;
+}
+.ink-hud:before {
+  background-size: 100% 330%;
+  opacity: 0.26;
+}
+:where(.ink-hud) .wash {
+  width: 50%;
+  background-position: right center;
+  background-size: 236% 98%;
+  background-repeat: no-repeat;
+  opacity: 0.88;
+  filter: grayscale(0.85) sepia(0.14) hue-rotate(70deg) contrast(1.28);
+  mask-image:
+    linear-gradient(transparent 6%, #000 57%, #000c 82%, transparent 98%),
+    linear-gradient(90deg, transparent, #000 55%);
+  mask-composite: intersect;
+}
+:where(.ink-hud) .west {
+  transform: scaleX(-1);
+}
+:where(.ink-hud) .east {
+  left: auto;
+}
+:where(.ink-hud) button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 0.18s,
+    box-shadow 0.18s,
+    transform 0.18s;
+}
+:where(.ink-hud) button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:where(.ink-hud) button:focus-visible {
+  outline: 2px solid var(--dialog-focus);
+  outline-offset: 3px;
+}
+:where(.ink-hud) button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+:where(.ink-hud) button svg {
+  flex: none;
+}
+:where(.ink-hud) strong,
+:where(.ink-hud) h3 {
+  font-family: var(--serif);
+}
+:where(.ink-hud) small {
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(.ink-hud) header,
+:where(.ink-hud) footer,
+:where(.ink-hud) .room,
+:where(.ink-hud) .self,
+:where(.ink-hud) .assist,
+:where(.ink-hud) .actions,
+:where(.ink-hud) .from,
+:where(.ink-hud) .coins,
+:where(.ink-hud) nav,
+:where(.ink-hud) .panelTitle,
+:where(.ink-hud) .options,
+:where(.ink-hud) .person,
+:where(.ink-hud) .endButtons,
+:where(.ink-hud) .suggest,
+:where(.ink-hud) .waits,
+:where(.ink-hud) .tiles,
+:where(.ink-hud) .result {
+  display: flex;
+  align-items: center;
+}
+:where(.ink-hud) header,
+:where(.ink-hud) footer {
+  justify-content: space-between;
+  position: relative;
+  padding: 0 var(--edge);
+  z-index: 2;
+}
+:where(.ink-hud) header:after,
+:where(.ink-hud) footer:before {
+  content: '';
+  position: absolute;
+  left: var(--edge);
+  right: var(--edge);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line) 5% 95%, transparent);
+}
+:where(.ink-hud) header:after {
+  bottom: 0;
+}
+:where(.ink-hud) footer:before {
+  top: 0;
+}
+:where(.ink-hud) .room {
+  gap: 12px;
+}
+:where(.ink-hud) .seal {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  aspect-ratio: 1;
+  border-radius: 3px 7px 2px 5px;
+  color: #fff6da;
+  background: #a24b34;
+  font: 700 27px var(--serif);
+  box-shadow:
+    inset 0 0 0 2px #a24b34,
+    inset 0 0 0 3px #faedca;
+  transform: rotate(-3deg);
+}
+:where(.ink-hud) .room strong,
+:where(.ink-hud) .seat strong {
+  display: block;
+  font-size: clamp(16px, 1.34vw, 21px);
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+:where(.ink-hud) .room small {
+  display: block;
+  letter-spacing: 0.07em;
+  margin-top: 3px;
+}
+:where(.ink-hud) .round,
+:where(.ink-hud) .score {
+  border-left: 1px solid #bebca6;
+  margin-left: 8px;
+  padding-left: 20px;
+  line-height: 1.2;
+}
+:where(.ink-hud) .round {
+  font: 15px var(--serif);
+  white-space: nowrap;
+}
+:where(.ink-hud) .round b,
+:where(.ink-hud) .score b,
+:where(.ink-hud) .person b {
+  font:
+    24px Georgia,
+    serif;
+}
+:where(.ink-hud) nav {
+  gap: 6px;
+}
+:where(.ink-hud) nav button,
+:where(.ink-hud) .assist button,
+:where(.ink-hud) .score,
+:where(.ink-hud) .panelTitle button {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 3px 7px;
+  font-weight: 600;
+}
+:where(.ink-hud) nav button:first-child {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+:where(.ink-hud) nav button:last-child {
+  border: 1px solid #9ca790;
+  padding: 0 14px;
+}
+:where(.ink-hud) nav button:hover,
+:where(.ink-hud) .assist button:not(:disabled):hover,
+:where(.ink-hud) .row:is(button):hover,
+:where(.ink-hud) .panelTitle button:hover,
+:where(.ink-hud) .score:hover,
+:where(.ink-hud) .seat:hover,
+:where(.ink-hud) .tiles button:hover {
+  background: #62775318;
+}
+:where(.ink-hud) .arena {
+  position: relative;
+  min-height: 0;
+}
+:where(.ink-hud) .table {
+  position: absolute;
+  inset: 8px 0;
+  filter: drop-shadow(0 11px 11px #2d301f32);
+}
+:where(.ink-hud) .table canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+:where(.ink-hud) .table canvas.loaded {
+  opacity: 1;
+}
+:where(.ink-hud) .portrait {
+  width: clamp(44px, 3.6vw, 60px);
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 3px #ac9a72;
+  flex-shrink: 0;
+}
+:where(.ink-hud) .seat {
+  gap: 13px;
+  text-align: left;
+  border-radius: 4px 10px;
+  padding: 7px;
+}
+:where(.ink-hud) .seat strong,
+:where(.ink-hud) .coins {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:where(.ink-hud) .coins {
+  font:
+    16px Georgia,
+    serif;
+  color: #775a2c;
+  margin-top: 4px;
+}
+:where(.ink-hud) .s2,
+:where(.ink-hud) .actions {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+}
+:where(.ink-hud) .s1,
+:where(.ink-hud) .s3 {
+  position: absolute;
+  top: 45%;
+  translate: 0 -50%;
+  flex-direction: column;
+  gap: 13px;
+  background: linear-gradient(#faf7ebbb, #f6f3e39e);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 5px 17px #3939240e;
+  border: 1px solid #bcb7988c;
+  padding: 20px 12px 16px;
+  min-width: clamp(102px, 8.7vw, 138px);
+}
+:where(.ink-hud) .s1 {
+  right: var(--edge);
+}
+:where(.ink-hud) .s3 {
+  left: var(--edge);
+}
+:where(.ink-hud) .s1 .portrait,
+:where(.ink-hud) .s3 .portrait {
+  width: clamp(52px, 4.7vw, 74px);
+}
+:where(.ink-hud) .s1 strong,
+:where(.ink-hud) .s3 strong,
+:where(.ink-hud) .s1 .coins,
+:where(.ink-hud) .s3 .coins {
+  justify-content: center;
+}
+:where(.ink-hud) .s1 .coins,
+:where(.ink-hud) .s3 .coins {
+  margin-top: 7px;
+}
+:where(.ink-hud) .s1:hover,
+:where(.ink-hud) .s3:hover {
+  background: #fffbed;
+}
+:where(.ink-hud) em {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 2px 4px;
+  border: 1px solid #99ac88;
+  background: #e4ead6;
+  color: #375b3e;
+  font: 700 13px var(--serif);
+  letter-spacing: 0;
+}
+:where(.ink-hud) em.red,
+:where(.ink-hud) .win {
+  background: var(--red);
+  border-color: #83412f;
+  color: #fff7e6;
+}
+:where(.ink-hud) .self {
+  gap: 6px;
+}
+:where(.ink-hud) .score {
+  display: grid;
+  grid-template-columns: auto auto;
+  row-gap: 0;
+  padding-left: 20px;
+  border-radius: 0 6px 6px 0;
+}
+:where(.ink-hud) .score span {
+  font-size: 12px;
+  color: var(--muted);
+}
+:where(.ink-hud) .score svg {
+  grid-column: 2;
+  grid-row: 1/3;
+}
+:where(.ink-hud) .score b {
+  font-size: 21px;
+}
+:where(.ink-hud) .actions {
+  gap: 10px;
+  white-space: nowrap;
+  font: 600 17px var(--serif);
+  animation: paperEnter 0.18s ease-out;
+}
+:where(.ink-hud) .actions button,
+:where(.ink-hud) section > button.primary,
+:where(.ink-hud) .endButtons button,
+:where(.ink-hud) .options button {
+  border: 1px solid var(--dialog-button-secondary-border);
+  border-radius: 3px 9px;
+  padding: 0 18px;
+  min-height: 43px;
+  font: 600 16px var(--serif);
+}
+:where(.ink-hud) button.primary,
+:where(.ink-hud) .options [aria-pressed='true'],
+:where(.ink-hud) .assist [aria-pressed='true'] {
+  background: var(--dialog-button-fill);
+  border-color: var(--dialog-button-border);
+  color: var(--dialog-button-ink);
+}
+:where(.ink-hud) button.win {
+  background: linear-gradient(120deg, #893a2b, #af5b40);
+  border-color: #833823;
+}
+:where(.ink-hud) .actions .decision {
+  position: relative;
+  min-height: clamp(49px, 6.7vh, 64px);
+  min-width: clamp(62px, 5.25vw, 86px);
+  font-size: clamp(24px, 2.15vw, 32px);
+  box-shadow: 0 2px 2px #212c211c;
+}
+:where(.ink-hud) .decision:not(.pass):after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 1px 6px;
+  border: 1px solid #e0d0a675;
+}
+:where(.ink-hud) .actions .pass {
+  margin-left: 10px;
+  background: #fcf9ef;
+  font-size: 22px;
+  color: #63705a;
+  box-shadow: none;
+}
+:where(.ink-hud) .from {
+  gap: 11px;
+  font: 14px var(--serif);
+  margin-right: 12px;
+  letter-spacing: 0.04em;
+}
+:where(.ink-hud,.ink-actions) span.tile {
+  width: 32px;
+  aspect-ratio: 0.744;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #bdbb9d;
+  border-radius: 4px;
+  background: linear-gradient(120deg, #fffef6, #f5efd8);
+  box-shadow:
+    inset 0 -3px #9ea98a,
+    0 2px 2px #2a3c2715;
+}
+:where(.ink-hud,.ink-actions) span.tile img {
+  width: 94%;
+  height: 94%;
+  object-fit: contain;
+  margin-top: -2px;
+}
+:where(.ink-hud) .actions button:hover:not(:disabled),
+:where(.ink-hud) .endButtons button:hover {
+  filter: brightness(1.13);
+  transform: translateY(-2px);
+}
+:where(.ink-hud) .assist {
+  gap: 6px;
+}
+:where(.ink-hud) .assist button {
+  font-size: 15px;
+}
+:where(.ink-hud) .assist em {
+  color: #fff7e1;
+  background: var(--ink);
+  border: 0;
+  min-width: 22px;
+  min-height: 22px;
+}
+:where(.ink-hud) .toast {
+  position: absolute;
+  bottom: 22%;
+  left: 50%;
+  translate: -50% 0;
+  padding: 10px 18px;
+  background: #17392fee;
+  color: var(--paper);
+  border-radius: 3px 9px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+@keyframes paperEnter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+:where(.ink-hud) dialog {
+  --max-height: calc(100dvh - 28px);
+  width: min(388px, 94vw);
+  padding: 0;
+}
+:where(.ink-hud) dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: paperEnter 0.18s ease-out;
+}
+:where(.ink-hud) dialog::backdrop {
+  background: var(--dialog-backdrop-color);
+  backdrop-filter: var(--dialog-backdrop-filter);
+}
+:where(.ink-hud) dialog.menu,
+:where(.ink-hud) dialog.demo,
+:where(.ink-hud) dialog.camera {
+  margin: max(12px, env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right)) auto auto;
+}
+/* 决策提示让出手牌。窄屏只在需要时为右侧纸签留空。 */
+.ink-hud {
+  --advice: clamp(176px, 19vw, 270px);
+}
+:where(.ink-hud) dialog.ting,
+:where(.ink-hud) dialog.hint {
+  width: var(--advice);
+  margin: auto calc(var(--edge) + env(safe-area-inset-right)) auto auto;
+  --max-height: calc(100dvh - var(--rail) - var(--head) - 12px - env(safe-area-inset-bottom));
+}
+.ink-hud:has(dialog:is(.ting, .hint)[open]) .s1 {
+  visibility: hidden;
+}
+.ink-hud:has(dialog:is(.ting, .hint)[open]) .table {
+  right: clamp(
+    0px,
+    calc(2 * var(--advice) + 2 * var(--edge) + (100dvh - var(--head) - var(--rail)) * 1.46 - 100vw),
+    var(--advice)
+  );
+}
+:where(.ink-hud) dialog:is(.ting, .hint) .panelTitle {
+  padding: 8px 10px 8px 14px;
+}
+:where(.ink-hud) dialog:is(.ting, .hint) h2 {
+  font-size: 20px;
+}
+:where(.ink-hud) dialog:is(.ting, .hint) section {
+  padding: 0 14px 14px;
+}
+:where(.ink-hud) dialog:is(.ting, .hint) p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+:where(.ink-hud) .waits span.tile {
+  width: 26px;
+}
+:where(.ink-hud) dialog .waits {
+  gap: 5px;
+  font-size: 13px;
+  justify-content: space-between;
+}
+:where(.ink-hud) dialog .waits .tile:nth-child(2) {
+  margin-left: 4px;
+}
+@media (max-width: 1080px), (max-height: 500px) {
+  .ink-hud {
+    --advice: 164px;
+  }
+  :where(.ink-hud) dialog:is(.ting, .hint) .panelTitle {
+    padding: 2px 4px 2px 10px;
+  }
+  :where(.ink-hud) dialog:is(.ting, .hint) h2 {
+    font-size: 17px;
+  }
+  :where(.ink-hud) dialog:is(.ting, .hint) section {
+    padding: 0 9px 9px;
+  }
+  :where(.ink-hud) dialog:is(.ting, .hint) p {
+    font-size: 12px;
+    margin: 8px 0;
+  }
+  :where(.ink-hud) dialog .waits {
+    font-size: 11px;
+    gap: 2px;
+  }
+  :where(.ink-hud) dialog .waits .tile {
+    width: 23px;
+  }
+  :where(.ink-hud) dialog .suggest {
+    padding: 7px;
+    font-size: 15px;
+  }
+  :where(.ink-hud) dialog .suggest .tile {
+    width: 24px;
+  }
+  :where(.ink-hud) dialog.hint section button {
+    font-size: 13px;
+    min-height: 36px;
+  }
+}
+@media (max-height: 540px) {
+  :where(.ink-hud) dialog.menu {
+    width: min(510px, 95vw);
+  }
+  :where(.ink-hud) .menu section {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 18px;
+    padding: 0 16px 12px;
+  }
+  :where(.ink-hud) .menu section > div:nth-child(2) {
+    grid-row: span 2;
+  }
+  :where(.ink-hud) section h3 {
+    margin: 9px 0 4px;
+  }
+  :where(.ink-hud) .row,
+  :where(.ink-hud) .person {
+    font-size: 14px;
+    min-height: 38px;
+  }
+  :where(.ink-hud) .row {
+    gap: 6px;
+  }
+  :where(.ink-hud) .person {
+    padding-block: 6px;
+  }
+  :where(.ink-hud) .person .portrait {
+    width: 32px;
+  }
+  :where(.ink-hud) .panelTitle {
+    padding-block: 3px;
+  }
+  :where(.ink-hud) .result {
+    padding: 7px;
+    margin-top: 3px;
+  }
+  :where(.ink-hud) .endButtons {
+    margin-top: 9px;
+  }
+}
+:where(.ink-hud) dialog.hint::backdrop,
+:where(.ink-hud) dialog.ting::backdrop,
+:where(.ink-hud) dialog.camera::backdrop,
+:where(.ink-hud) dialog.demo::backdrop {
+  background: #16261b22;
+  backdrop-filter: none;
+}
+:where(.ink-hud) .panelTitle {
+  gap: 8px;
+}
+:where(.ink-hud) .panelTitle h2 {
+  flex: 1;
+}
+:where(.ink-hud) section {
+  padding: 6px 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:where(.ink-hud) section p {
+  line-height: 1.9;
+  font-size: 15px;
+}
+:where(.ink-hud) section h3,
+:where(.ink-hud) .intro {
+  margin: 14px 0 7px;
+  color: var(--muted);
+  font-size: 14px;
+}
+:where(.ink-hud) section h3 {
+  letter-spacing: 0.12em;
+}
+:where(.ink-hud) .row,
+:where(.ink-hud) .person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 4px;
+  border-bottom: 1px solid #cbc8b085;
+  font: 600 16px var(--serif);
+}
+:where(.ink-hud) .row small {
+  margin-left: auto;
+  font: 13px sans-serif;
+}
+:where(.ink-hud) div.row small {
+  margin-left: 0;
+}
+:where(.ink-hud) .person {
+  padding-block: 14px;
+  gap: 16px;
+}
+:where(.ink-hud) .person .portrait {
+  width: 38px;
+}
+:where(.ink-hud) .person small {
+  display: block;
+  margin-top: 3px;
+  font: 12px sans-serif;
+}
+:where(.ink-hud) .person b,
+:where(.ink-hud) .person .coins,
+:where(.ink-hud) .result b {
+  margin-left: auto;
+}
+:where(.ink-hud) .loss,
+:where(.ink-hud) .menu section > div:last-child button:last-child {
+  color: var(--red);
+}
+:where(.ink-hud) .options,
+:where(.ink-hud) .suggest,
+:where(.ink-hud) .endButtons,
+:where(.ink-hud) .result,
+:where(.ink-hud) .waits {
+  gap: 12px;
+}
+:where(.ink-hud) .options button {
+  flex: 1;
+}
+:where(.ink-hud) .suggest,
+:where(.ink-hud) .result {
+  padding: 15px;
+  background: linear-gradient(90deg, #e8ead7, transparent);
+  border-left: 2px solid #748666;
+  margin-top: 10px;
+  font: 600 18px var(--serif);
+}
+:where(.ink-hud) .result {
+  font-size: 15px;
+  gap: 6px;
+}
+:where(.ink-hud) .endButtons {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+:where(.ink-hud) .waits {
+  font-size: 15px;
+  gap: 8px;
+}
+:where(.ink-hud) .waits .tile:nth-child(2) {
+  margin-left: 12px;
+}
+:where(.ink-hud) .tiles {
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 15px;
+}
+:where(.ink-hud) .tiles button {
+  padding: 6px;
+}
+/* 紧凑桌面与横屏 */
+@media (max-width: 1100px) {
+  .ink-hud {
+    --edge: 14px;
+  }
+  :where(.ink-hud) .s1,
+  :where(.ink-hud) .s3 {
+    min-width: 92px;
+    padding: 14px 8px;
+    top: 38%;
+    background: #faf7ebee;
+  }
+  :where(.ink-hud) .s1 .portrait,
+  :where(.ink-hud) .s3 .portrait {
+    width: 46px;
+  }
+  :where(.ink-hud) .s1 strong,
+  :where(.ink-hud) .s3 strong {
+    font-size: 15px;
+  }
+  :where(.ink-hud) .assist {
+    gap: 2px;
+  }
+  :where(.ink-hud) .assist button,
+  :where(.ink-hud) nav button {
+    padding: 0 7px;
+    gap: 5px;
+  }
+  :where(.ink-hud) .score {
+    margin-left: 0;
+    padding-left: 12px;
+  }
+  :where(.ink-hud) .actions {
+    gap: 7px;
+  }
+}
+@media (max-width: 960px), (max-height: 600px) {
+  .ink-layout {
+    --head: 60px;
+    --rail: 70px;
+    --edge: 10px;
+  }
+  :where(.ink-hud) nav button:not(:first-child) span,
+  :where(.ink-hud) nav button:nth-child(2) svg:last-child {
+    display: none;
+  }
+  :where(.ink-hud) nav button:last-child {
+    padding: 0 10px;
+  }
+  :where(.ink-hud) nav button {
+    min-width: 39px;
+  }
+  :where(.ink-hud) .actions .decision {
+    min-width: 51px;
+    padding: 0 10px;
+    min-height: 46px;
+  }
+  :where(.ink-hud) .from {
+    font-size: 0;
+    margin-right: 0;
+  }
+  :where(.ink-hud) .from .tile {
+    width: 28px;
+  }
+  :where(.ink-hud) .assist button {
+    flex-direction: column;
+    font-size: 12px;
+    height: 48px;
+    min-width: 42px;
+    gap: 2px;
+  }
+  :where(.ink-hud) .room,
+  :where(.ink-hud) .seat {
+    gap: 8px;
+  }
+  :where(.ink-hud) .round {
+    padding-left: 10px;
+    margin-left: 3px;
+    font-size: 13px;
+  }
+  :where(.ink-hud) .round b {
+    font-size: 19px;
+  }
+  :where(.ink-hud) .seal,
+  :where(.ink-hud) .portrait {
+    width: 34px;
+  }
+  :where(.ink-hud) .room strong,
+  :where(.ink-hud) .seat strong {
+    font-size: 15px;
+  }
+  :where(.ink-hud) .room small,
+  :where(.ink-hud) .coins {
+    margin-top: 1px;
+  }
+  :where(.ink-hud) .coins {
+    font-size: 14px;
+    gap: 3px;
+  }
+  :where(.ink-hud) .score b {
+    font-size: 17px;
+  }
+  :where(.ink-hud) .s1,
+  :where(.ink-hud) .s3 {
+    padding: 12px 5px;
+    min-width: 76px;
+    top: 33%;
+  }
+  :where(.ink-hud) .s1 strong,
+  :where(.ink-hud) .s3 strong {
+    font-size: 14px;
+    gap: 3px;
+  }
+  :where(.ink-hud) .s1 .portrait,
+  :where(.ink-hud) .s3 .portrait {
+    width: 40px;
+  }
+  :where(.ink-hud) .actions {
+    font-size: 14px;
+    gap: 5px;
+  }
+  :where(.ink-hud) .actions button {
+    padding: 0 11px;
+    font-size: 14px;
+  }
+  :where(.ink-hud) .table {
+    inset: 2px 0;
+  }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  .ink-layout {
+    --head: 48px;
+    --rail: 56px;
+  }
+  :where(.ink-hud) .s1,
+  :where(.ink-hud) .s3 {
+    top: 44%;
+  }
+  :where(.ink-hud) .actions .decision {
+    min-height: 43px;
+    min-width: 47px;
+    font-size: 21px;
+  }
+  :where(.ink-hud) .from .tile {
+    width: 25px;
+  }
+  :where(.ink-hud) .room small {
+    font-size: 10px;
+  }
+  :where(.ink-hud) .seat {
+    padding-block: 3px;
+  }
+  :where(.ink-hud) .s1,
+  :where(.ink-hud) .s3 {
+    padding: 12px 6px;
+  }
+  :where(.ink-hud) nav button {
+    height: 38px;
+  }
+  :where(.ink-hud) .assist button {
+    height: 44px;
+  }
+  :where(.ink-hud) .portrait {
+    width: 30px;
+  }
+  :where(.ink-hud,.ink-actions) span.tile {
+    width: 27px;
+  }
+}
+@media (max-width: 735px) and (orientation: landscape) {
+  :where(.ink-hud) .score svg,
+  :where(.ink-hud) .round,
+  :where(.ink-hud) .from,
+  :where(.ink-hud) .s0 .portrait,
+  :where(.ink-hud) nav button span,
+  :where(.ink-hud) nav button:first-child svg:last-child {
+    display: none;
+  }
+  :where(.ink-hud) .s1,
+  :where(.ink-hud) .s3 {
+    top: 28%;
+    min-width: 58px;
+    gap: 6px;
+    padding: 8px 4px;
+  }
+  :where(.ink-hud) .s1 .portrait,
+  :where(.ink-hud) .s3 .portrait {
+    width: 29px;
+  }
+  :where(.ink-hud) .s1 strong,
+  :where(.ink-hud) .s3 strong {
+    font-size: 12px;
+  }
+  :where(.ink-hud) .s1 .coins,
+  :where(.ink-hud) .s3 .coins {
+    margin-top: 3px;
+    font-size: 12px;
+  }
+  :where(.ink-hud) .score {
+    padding: 0 5px;
+    grid-template-columns: auto;
+  }
+  :where(.ink-hud) .assist button {
+    min-width: 36px;
+    padding: 0 4px;
+  }
+  :where(.ink-hud) .actions {
+    gap: 4px;
+  }
+  :where(.ink-hud) .actions .decision {
+    min-width: 42px;
+  }
+  :where(.ink-hud) .actions .pass {
+    margin-left: 3px;
+  }
+  :where(.ink-hud) .room {
+    gap: 5px;
+  }
+  :where(.ink-hud) .room .seal {
+    width: 27px;
+    font-size: 19px;
+  }
+  :where(.ink-hud) .room strong {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.ink-hud) *,
+  :where(.ink-hud) *::before,
+  :where(.ink-hud) *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

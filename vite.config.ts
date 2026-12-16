@@ -131,7 +131,7 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
-      input: { game: "index.html", effects: "effects.html", original: "original-effect.html" },
+      input: { game: "index.html", effects: "effects.html", original: "original-effect.html", hud: "hud.html" },
       output: {
         manualChunks: {
           three: ['three'],

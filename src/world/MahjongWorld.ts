@@ -15,9 +15,11 @@ import type {
   TileInteractionMeta,
   TileSizeMode,
 } from '../core/types';
-import { SIDE_ROTATIONS, TableEnvironment } from './TableEnvironment';
+import { SIDE_ROTATIONS, TABLE_INNER, TableEnvironment } from './TableEnvironment';
+import { createPaperTexture } from './paperFelt';
 import { WALL_STEP_GAP } from './MachineDeck';
 import { TILE_W } from './RoundedTileFactory';
+import { OpeningDie } from './OpeningDie';
 import { shuffleTimeline } from './ShuffleTimeline';
 import { KongBlast, MATCH_WIND_POWER } from './KongBlast';
 import { PhysicalTilePool } from './PhysicalTilePool';
@@ -64,7 +66,12 @@ export class MahjongWorld {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly controls: OrbitControls;
   private readonly baoTingLight = new BaoTingSpotlight();
-  private readonly tableEnv = new TableEnvironment();
+  private readonly paperTexture = createPaperTexture();
+  private paperHud = false;
+  private sceneDim = 0;
+  private readonly classicBackground = new THREE.Color(0x091c19);
+  private readonly tableEnv = new TableEnvironment(this.paperTexture);
+  private readonly die = new OpeningDie();
   private readonly audio = new SpatialAudioManager();
   private readonly tilePool: PhysicalTilePool;
   private readonly chickenFinish = new ChickenFinish();
@@ -121,14 +128,14 @@ export class MahjongWorld {
   constructor(private readonly callbacks: MahjongWorldCallbacks) {
     this.tilePool = new PhysicalTilePool(this.audio, this.requestFrame);
 
-    this.scene.background = new THREE.Color(0x091c19);
+    this.scene.background = this.classicBackground;
     this.scene.fog = new THREE.FogExp2(0x091c19, 0.016);
 
     this.camera = new THREE.PerspectiveCamera(41, window.innerWidth / window.innerHeight, 0.1, 80);
     this.camera.position.copy(this.desiredCamPos);
     this.camera.lookAt(this.desiredTarget);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(64, 64);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -161,6 +168,7 @@ export class MahjongWorld {
     this.scene.add(this.tableEnv.group);
     this.scene.add(
       this.tilePool.group,
+      this.die.root,
       this.baoTingLight.group,
       this.actionLabels.group,
       this.basicHu3d.group,
@@ -221,8 +229,10 @@ export class MahjongWorld {
           { tileSize: this.tileSize, hoveredHandIndex: null, touchSelectedHandIndex: null, elapsed: 0 },
         );
         this.coinStacks.update({ 0: 60 });
+        this.die.start(0, 1, () => {});
         await this.renderer.compileAsync(this.scene, this.camera);
         if (!this.disposed) this.drawScene();
+        this.die.cancel();
       },
       async () => {
         this.tilePool.shuffleMaterials(card);
@@ -303,7 +313,9 @@ export class MahjongWorld {
     this.renderer.clear();
   }
 
-  attach(container: HTMLElement) {
+  attach(container: HTMLElement, paperHud = false) {
+    this.paperHud = paperHud;
+    this.applySceneDim(this.sceneDim);
     this.container = container;
     container.appendChild(this.renderer.domElement);
     this.onResize();
@@ -329,6 +341,7 @@ export class MahjongWorld {
   }
 
   private clearTable() {
+    this.die.cancel();
     this.tilePool.syncDescriptors([], {
       hoveredHandIndex: null,
       touchSelectedHandIndex: null,
@@ -366,7 +379,8 @@ export class MahjongWorld {
 
   private drawTable = () => {
     const flip = this.settlement3d.flip;
-    if (flip.root.visible) flip.draw(this.renderer, this.scene, this.camera, this.tilePool.wallHead);
+    if (this.die.root.visible) this.renderer.render(this.scene, this.die.camera(this.camera));
+    else if (flip.root.visible) flip.draw(this.renderer, this.scene, this.camera, this.tilePool.wallHead);
     else this.hu3d.render(this.renderer, this.scene);
   };
 
@@ -408,7 +422,11 @@ export class MahjongWorld {
     this.keyLight.intensity = 1.38 * (1 - k * 0.9);
     this.coolRimLight.intensity = 0.38 * (1 - k * 0.9);
     this.handLampLight.intensity = 0.32 * (1 - k * 0.9);
-    (this.scene.background as THREE.Color).copy(this.baseBgColor).lerp(this.dimBgColor, k);
+    this.sceneDim = k;
+    this.tableEnv.paperBlend.value = this.paperHud ? 0.78 * (1 - k) : 0;
+    this.classicBackground.copy(this.baseBgColor).lerp(this.dimBgColor, k);
+    this.scene.background = this.paperHud ? null : this.classicBackground;
+    this.renderer.setClearColor(this.dimBgColor, this.paperHud ? k : 0);
     if (this.scene.fog) {
       this.scene.fog.color.copy(this.baseBgColor).lerp(this.dimBgColor, k);
     }
@@ -428,6 +446,14 @@ export class MahjongWorld {
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointerup', this.onPointerUp);
     dom.addEventListener('click', this.onClick);
+  }
+
+  // HUD 切换只刷新取景，保留手牌、轨道控制器与正在播放的动画。
+  setPaperHud(enabled: boolean) {
+    if (enabled === this.paperHud) return;
+    this.paperHud = enabled;
+    this.applySceneDim(this.sceneDim);
+    this.onResize();
   }
 
   private onResize = (): void => {
@@ -508,7 +534,7 @@ export class MahjongWorld {
     this.updatePointerCoords(e.clientX, e.clientY);
     const picked = this.pickHandDescriptor();
     const meta = picked?.desc.interaction;
-    if (!picked || !meta || !meta.canPlay || meta.mode === 'exchange') return;
+    if (!picked || !meta || !meta.canPlay || meta.mode === 'exchange' || meta.mode === 'debug') return;
 
     this.dragState = {
       uid: picked.uid,
@@ -573,7 +599,7 @@ export class MahjongWorld {
     }
 
     const isTouch = (e as PointerEvent).pointerType === 'touch';
-    if (isTouch && meta.mode !== 'exchange' && this.touchSelectedHandIndex !== meta.handIndex) {
+    if (isTouch && meta.mode !== 'exchange' && meta.mode !== 'debug' && this.touchSelectedHandIndex !== meta.handIndex) {
       this.touchSelectedHandIndex = meta.handIndex;
       this.callbacks.onHoverCardChange(meta.card);
       return;
@@ -807,7 +833,7 @@ export class MahjongWorld {
   setTileSize(size: TileSizeMode): void {
     this.requestFrame();
     this.tileSize = size;
-    if (!this.machineActive) this.refreshCameraTargets();
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private refreshCameraTargets(): void {
@@ -815,6 +841,13 @@ export class MahjongWorld {
     this.desiredCamPos.copy(preset.pos);
     this.desiredTarget.copy(preset.target);
 
+    if (this.paperHud && this.cameraMode === 'play') {
+      // 宽屏降低俯角，让更多宽度留给手牌。较窄的平板抬高机位，保留两侧牌列。
+      const wide = THREE.MathUtils.smoothstep(this.camera.aspect, 1.5, 2.6);
+      const narrow = 1 - THREE.MathUtils.smoothstep(this.camera.aspect, 1.46, 1.8);
+      this.desiredCamPos.set(0, 12 + 2.5 * narrow - 3.5 * wide, 13.5);
+      this.desiredTarget.set(0, 0, 0);
+    }
     this.camera.zoom = 1;
     this.camera.clearViewOffset();
     if (!this.container || this.cameraMode === 'free') return;
@@ -828,7 +861,18 @@ export class MahjongWorld {
     view.lookAt(this.desiredTarget);
     view.updateMatrixWorld();
     const bounds = new THREE.Box3();
-    if (compact) {
+    if (this.paperHud) {
+      // 按有效桌面取景，允许近端厚木框出画，同时为侧家的手牌和四角金币留边。
+      const half = TABLE_INNER / 2;
+      for (const sign of [-1, 1]) {
+        for (const [x, y, z] of [
+          [half, 0.74, -5.4], [half, 0.32, -half],
+          [5.36, 0.72, 4.8], [5.18, 0, half],
+        ]) {
+          bounds.expandByPoint(new THREE.Vector3(x * sign, y, z).project(view));
+        }
+      }
+    } else if (compact) {
       for (const [side, angle] of Object.values(SIDE_ROTATIONS).entries()) {
         const sin = Math.sin(angle);
         const cos = Math.cos(angle);
@@ -859,8 +903,8 @@ export class MahjongWorld {
     const h = this.container.clientHeight || window.innerHeight;
     const w = h * view.aspect;
     const portrait = view.aspect <= 1.5;
-    const top = compact ? (portrait ? 76 : 33) + safe('top') : Math.min(100, h * 0.23);
-    const bottom = compact ? (portrait ? 62 : 43) + safe('bottom') : Math.min(60, h * 0.14);
+    const top = this.paperHud ? 0 : compact ? (portrait ? 76 : 33) + safe('top') : Math.min(100, h * 0.23);
+    const bottom = this.paperHud ? 0 : compact ? (portrait ? 62 : 43) + safe('bottom') : Math.min(60, h * 0.14);
     const left = compact ? safe('left') + 8 : w * 0.01;
     const right = compact ? safe('right') + 8 : w * 0.01;
     const size = bounds.getSize(new THREE.Vector3());
@@ -875,8 +919,14 @@ export class MahjongWorld {
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
   }
 
+  rollDie(dealer: TableSide, points: number, done: () => void): void {
+    this.die.start(dealer, points, done, this.tilePool.wallHead);
+    this.notifyTileFlight();
+    this.requestFrame();
+  }
+
   isTileAnimationActive(): boolean {
-    return this.machineActive || this.tilePool.tilesFlying;
+    return this.machineActive || this.die.root.visible || this.tilePool.tilesFlying;
   }
 
   private notifyTileFlight(): void {
@@ -946,6 +996,7 @@ export class MahjongWorld {
     activeSide: TableSide | null;
     dealerSide: TableSide | null;
     statusLabel: string;
+    rolling?: boolean;
     seaActive: boolean;
     fanJiSpotlight: boolean;
     baoTingCue?: BaoTingCue;
@@ -957,6 +1008,7 @@ export class MahjongWorld {
       wallRemaining: params.wallRemaining,
       activeSide: params.activeSide,
       statusLabel: params.statusLabel,
+      rolling: params.rolling,
       seaActive: params.seaActive,
       dealerSide: params.dealerSide,
     });
@@ -1033,7 +1085,8 @@ export class MahjongWorld {
     const dt = Math.min(interval, this.wasAnimating ? 100 : framePeriod) / 1000;
     const elapsed = this.clock.getElapsedTime();
 
-    const holdCamera = this.machineActive;
+    const holdCamera = this.machineActive || this.die.root.visible;
+    if (this.die.root.visible) this.die.tick(dt, (volume) => this.audio.playTileClack(volume));
     this.tableEnv.tick(elapsed);
     const spotlightMoving = this.baoTingLight.tick(elapsed);
     this.tilePool.tick(dt, elapsed, {
@@ -1108,6 +1161,7 @@ export class MahjongWorld {
     this.stopMachineSound?.();
     this.tilePool.cancelShuffle();
     this.tableEnv.endMachineShuffle();
+    this.die.dispose();
     this.baoTingLight.dispose();
     this.actionLabels.dispose();
     this.basicHu3d.dispose();
@@ -1116,6 +1170,7 @@ export class MahjongWorld {
     this.settlement3d.dispose();
     this.coinStacks.dispose();
     this.controls.dispose();
+    this.paperTexture.dispose();
     this.renderer.dispose();
     this.audio.dispose();
     this.renderer.domElement.remove();

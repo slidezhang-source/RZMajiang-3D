@@ -443,7 +443,7 @@ export class PhysicalTilePool {
     },
   ): void {
     const activeByUid = new Map<number, PhysicalTileDescriptor>();
-    // 牌墙按边、墩、底至顶的顺序铺设，最后一张即下一张要翻的牌。
+    // 牌墙从尾至头、每墩从底至顶，最后一张即下一张要翻的牌。
     this.wallHead = undefined;
     for (const d of descriptors) {
       if (d.visible && d.zone === 'wall') this.wallHead = this.entities[d.uid]?.root;

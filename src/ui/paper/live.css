@@ -1,0 +1,637 @@
+/* 画布在纸面和按钮之间，只有交互控件拦截指针。 */
+.rz3d-stage.ink-layout {
+  --head: clamp(44px, 6.4dvh, 66px);
+  --rail: clamp(44px, 6.2dvh, 62px);
+}
+.ink-layout .rz3d-canvas-host {
+  --rz3d-compact: 0;
+  inset: calc(var(--head) + env(safe-area-inset-top)) env(safe-area-inset-right)
+    calc(var(--rail) + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+.live-ink.ink-hud {
+  position: absolute;
+  inset: 0;
+  isolation: auto;
+  pointer-events: none;
+  font:
+    14px/1.45 'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  color-scheme: light;
+}
+.live-ink .wash,
+.live-ink:before {
+  z-index: 0;
+}
+.live-ink .arena {
+  z-index: 2;
+}
+.live-ink :is(button, dialog, aside, select) {
+  pointer-events: auto;
+}
+:where(.live-ink) dialog {
+  margin: auto;
+}
+.live-ink .seat[aria-current='true'] .portrait {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px #62805b;
+}
+.live-ink .seat strong span {
+  max-width: min(8vw, 8em);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.live-ink .seat em {
+  flex: none;
+  padding-inline: 2px;
+}
+.live-ink .coins {
+  white-space: nowrap;
+}
+.live-ink .ink-advice {
+  position: absolute;
+  right: var(--edge);
+  top: 38%;
+  translate: 0 -50%;
+  max-height: 72%;
+  overflow: auto;
+  width: clamp(208px, 16vw, 270px);
+}
+.live-ink .arena:has(aside) .s1 {
+  visibility: hidden;
+}
+.ink-advice > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 16px;
+}
+.ink-advice button {
+  width: 30px;
+  height: 30px;
+}
+.ink-advice .suggest {
+  margin: 0;
+  font-size: 16px;
+}
+.ink-advice p {
+  padding: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.ink-advice [role='tooltip'] {
+  width: 100%;
+  max-height: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.rz3d-effect-settings label + label {
+  margin-top: 8px;
+}
+.ink-layout dialog[aria-labelledby='table-settings-title'] {
+  --ink: #254636;
+  --gold: #795333;
+  color-scheme: light;
+}
+.ink-layout dialog[aria-labelledby='table-settings-title'] > section {
+  background: #faf7eb;
+  border: 1px solid #b7b59b;
+  border-radius: 4px 12px;
+}
+.ink-layout dialog[aria-labelledby='table-settings-title'] :is(select, input, button) {
+  color: var(--ink);
+  background: #fffdf5;
+  border: 1px solid #a6ad97;
+}
+.ink-layout dialog[aria-labelledby='table-settings-title'] :is(h2, h3, legend) {
+  font-family: 'Songti SC', STSong, serif;
+  color: var(--ink);
+}
+
+/* 正式对局保留原决策按钮和键盘焦点，操作区居中对齐底栏。 */
+.ink-layout .ink-actions,
+.ink-layout .rz3d-center-banner:has(.rz3d-settled-actions) {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom) + var(--rail) / 2);
+  left: calc((100% + env(safe-area-inset-left) - env(safe-area-inset-right)) / 2);
+  transform: translate(-50%, 50%);
+  width: max-content;
+  max-width: calc(
+    100% - 2 * var(--edge) - min(40vw, 530px) - env(safe-area-inset-left) - env(safe-area-inset-right)
+  );
+}
+.ink-layout .ink-actions {
+  font: 600 17px var(--serif);
+  color: var(--ink);
+  white-space: nowrap;
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+}
+.ink-actions [aria-live],
+.ink-actions [aria-live] div {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  background: none;
+  border: 0;
+  gap: clamp(4px, 0.75vw, 12px);
+  padding: 0;
+}
+.ink-actions [aria-live]:not(:has(button)) {
+  display: none;
+}
+.ink-actions [aria-live] button {
+  position: relative;
+  min-height: calc(var(--rail) - 6px);
+  min-width: clamp(46px, 5.25vw, 86px);
+  padding: 0 clamp(8px, 1.2vw, 18px);
+  border-radius: 3px 9px;
+  border: 1px solid var(--dialog-button-secondary-border);
+  font: 600 clamp(20px, 2.8vh, 26px) var(--serif);
+  background: #fcf9ef;
+  color: var(--muted);
+}
+.ink-actions [aria-live] button[data-action],
+.ink-actions .rz3d-btn-gold {
+  background: var(--dialog-button-fill);
+  border-color: var(--dialog-button-border);
+  color: var(--dialog-button-ink);
+}
+.ink-actions [aria-live] button[data-action='hu'] {
+  background: linear-gradient(120deg, #893a2b, #af5b40);
+  border-color: #833823;
+}
+.ink-actions [aria-live] button[data-action]::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid #e0d0a675;
+  border-radius: 1px 6px;
+}
+.ink-actions [aria-live] button[aria-pressed='true'] {
+  outline-color: #efd5a2;
+}
+.ink-actions [aria-live] button:is([data-action='bu_gang'], [data-action='an_gang']) {
+  font-size: 16px;
+}
+.ink-actions .from {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 14px var(--serif);
+}
+.ink-actions :is(.rz3d-exchange-bar, .rz3d-debug-strip) {
+  flex-direction: row;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  min-width: 0;
+}
+.ink-actions .rz3d-exchange-hint {
+  color: var(--ink);
+  font-size: 14px;
+  white-space: normal;
+}
+.ink-actions .rz3d-btn {
+  min-height: 38px;
+  font: 600 15px var(--serif);
+  border-radius: 3px 7px;
+}
+.ink-actions .rz3d-btn:not(.rz3d-btn-gold):not(:hover) {
+  background: #fcf9ef;
+  color: var(--ink);
+  border-color: #a6ad97;
+}
+.ink-actions .rz3d-debug-strip-title {
+  color: var(--ink);
+  font-size: 14px;
+}
+.ink-layout .rz3d-view-settlement-btn {
+  font-size: 15px;
+  min-height: 38px;
+  padding: 6px 14px;
+}
+
+@media (max-width: 1080px), (max-height: 600px) {
+  .live-ink .seat strong span {
+    max-width: 5em;
+  }
+  .live-ink .seat strong {
+    gap: 3px;
+  }
+  .live-ink .score {
+    padding: 0 6px;
+  }
+  .ink-actions .rz3d-btn {
+    font-size: 13px;
+    padding: 5px 8px;
+  }
+  .ink-actions .from {
+    font-size: 0;
+    gap: 0;
+  }
+  .ink-layout .ink-actions {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .ink-actions .rz3d-exchange-btns {
+    gap: 4px;
+  }
+  .ink-actions .rz3d-exchange-hint {
+    font-size: 12px;
+  }
+  .ink-actions .turn-prompt:has(+ [aria-live] button) {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .live-ink .s0 strong span {
+    max-width: 3em;
+  }
+  .live-ink .s0 strong em:nth-of-type(n + 2) {
+    display: none;
+  }
+  .live-ink .assist button {
+    padding: 0 5px;
+  }
+  .ink-actions .rz3d-exchange-bar {
+    gap: 4px;
+  }
+  .ink-actions .rz3d-btn {
+    padding: 4px 5px;
+  }
+}
+@media (max-width: 735px) {
+  .live-ink .score {
+    gap: 1px;
+  }
+  .live-ink .assist {
+    gap: 1px;
+  }
+  .ink-actions .from {
+    display: none;
+  }
+  .ink-layout .rz3d-center-banner:has(.rz3d-settled-actions) {
+    left: auto;
+    right: var(--edge);
+    transform: translateY(50%);
+    max-width: 72vw;
+  }
+  .ink-layout .rz3d-view-settlement-btn,
+  .ink-layout .rz3d-rematch-bar {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+}
+.ink-advice[data-pinned='false'] {
+  pointer-events: none;
+}
+.ink-advice > div:first-child {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 1;
+}
+.live-ink :is(.s1, .s3) strong {
+  flex-wrap: wrap;
+  max-width: clamp(86px, 8vw, 140px);
+}
+.live-ink :is(.s1, .s3) strong span {
+  max-width: 5em;
+}
+.ink-layout .rz3d-view-settlement-btn,
+.ink-layout .rz3d-rematch-bar {
+  border-radius: 3px 9px;
+  box-shadow: 0 2px 2px #212c211c;
+  background: linear-gradient(110deg, #203e30, #47664c);
+  font-family: 'Songti SC', STSong, serif;
+}
+.ink-layout .rz3d-settled-actions {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.ink-layout .rz3d-rematch-bar {
+  background: none;
+  box-shadow: none;
+  border: none;
+  padding: 0;
+}
+.ink-layout .rz3d-rematch-progress {
+  color: #254636;
+}
+.ink-layout .rz3d-rematch-bar button {
+  min-height: 38px;
+  border-radius: 3px 9px;
+}
+.ink-actions [aria-live] div:has(> button) {
+  overflow-x: auto;
+  pointer-events: auto;
+  justify-content: safe center;
+}
+.ink-actions [aria-live] button {
+  flex-shrink: 0;
+}
+@media (max-width: 960px), (max-height: 600px) {
+  .live-ink :is(.s1, .s3) strong {
+    max-width: 76px;
+  }
+  .ink-advice > div:first-child {
+    padding: 3px 7px;
+    font-size: 14px;
+  }
+  .ink-advice .suggest,
+  .ink-advice p {
+    padding: 7px;
+    font-size: 13px;
+  }
+  .ink-layout .rz3d-rematch-bar button {
+    padding: 4px 8px;
+  }
+}
+@media (max-width: 680px) {
+  .rz3d-stage.ink-layout:has(.rz3d-exchange-bar button:nth-child(4)) {
+    --rail: 54px;
+  }
+  .ink-actions .rz3d-exchange-bar:has(button:nth-child(4)) {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .ink-actions .rz3d-exchange-bar:has(button:nth-child(4)) button {
+    min-height: 32px;
+  }
+  .ink-actions .rz3d-exchange-hint {
+    font-size: 11px;
+  }
+  .live-ink :is(.s1, .s3) strong {
+    max-width: 64px;
+  }
+}
+.live-ink .s0,
+.live-ink .s2 {
+  padding-block: 0;
+}
+.live-ink .s0 .portrait,
+.live-ink .s2 .portrait {
+  width: clamp(28px, 4.2dvh, 42px);
+}
+.live-ink :is(.s0, .s2, .room) strong {
+  font-size: clamp(14px, 1.94dvh, 18px);
+}
+.live-ink :is(.s0, .s2) .coins,
+.live-ink .room small {
+  margin-top: 0;
+}
+.live-ink :is(.s0, .s2) .coins {
+  font-size: clamp(13px, 1.7dvh, 16px);
+}
+.live-ink .seal {
+  width: clamp(30px, 4.2dvh, 38px);
+  font-size: clamp(20px, 3dvh, 26px);
+}
+.live-ink .assist button {
+  height: 40px;
+}
+.live-ink .shuffling {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  letter-spacing: 0.18em;
+  font-size: 16px;
+}
+.live-ink .s1,
+.live-ink .s3 {
+  top: 34%;
+  padding: 12px 6px;
+  min-width: clamp(80px, 7vw, 116px);
+}
+.live-ink :is(.s1, .s3) .portrait {
+  width: clamp(36px, 3.7vw, 54px);
+}
+.live-ink .s1 {
+  right: calc(var(--edge) * 0.55);
+}
+.live-ink .s3 {
+  left: calc(var(--edge) * 0.55);
+}
+@media (max-height: 540px), (max-aspect-ratio: 3/2) {
+  .live-ink .s1,
+  .live-ink .s3 {
+    top: 31%;
+    min-width: 62px;
+    gap: 6px;
+    padding: 8px 4px;
+  }
+  .live-ink :is(.s1, .s3) .portrait {
+    width: 31px;
+  }
+  .live-ink :is(.s1, .s3) strong {
+    font-size: 13px;
+    max-width: 70px;
+  }
+  .live-ink :is(.s1, .s3) .coins {
+    margin-top: 2px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 670px) {
+  .live-ink :is(.s1, .s3) .portrait {
+    display: none;
+  }
+  .live-ink :is(.s1, .s3) {
+    top: 22%;
+  }
+}
+@media (max-height: 740px) {
+  .ink-actions .from span.tile {
+    width: 26px;
+  }
+  .live-ink .score b {
+    font-size: 16px;
+  }
+}
+.live-ink dialog:is(.players, .snapshot) {
+  width: min(520px, 92vw);
+}
+.live-ink dialog:is(.players, .snapshot) > section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 18px 10px;
+  overflow: hidden;
+}
+.live-ink .record-tools,
+.live-ink .record-tabs,
+.live-ink summary,
+.live-ink .snapshot-line,
+.live-ink .snapshot-line > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.live-ink .record-tools {
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.record-tools small {
+  white-space: nowrap;
+}
+.live-ink .record-tabs {
+  min-width: 0;
+  gap: 3px;
+}
+.live-ink .record-tools button,
+.live-ink .snapshot-line button {
+  border-radius: 3px 7px;
+  padding: 7px 12px;
+  font-size: 14px;
+  color: var(--ink);
+  background: #65765713;
+}
+.live-ink .record-tabs button {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.live-ink .record-tools button[aria-pressed='true'] {
+  background: var(--dialog-button-fill);
+  color: var(--paper);
+}
+.live-ink .record-tools button.export-list {
+  border: 1px solid #b1b99f;
+  background: transparent;
+}
+.live-ink .record-pages {
+  min-height: 0;
+  max-height: 54dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.live-ink .record-pages > p {
+  padding: 28px 0;
+  text-align: center;
+  color: var(--muted);
+}
+.live-ink summary,
+.live-ink .snapshot-line {
+  padding: 9px 3px;
+  border-bottom: 1px solid #cbc8b090;
+  font-size: 15px;
+}
+.live-ink summary {
+  cursor: pointer;
+}
+.live-ink summary > span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.live-ink summary > div {
+  overflow-wrap: anywhere;
+}
+.live-ink summary small {
+  display: block;
+  margin-top: 2px;
+}
+.live-ink summary b,
+.live-ink .snapshot-line button {
+  margin-left: auto;
+  flex: none;
+}
+.live-ink summary b {
+  font:
+    600 20px Georgia,
+    serif;
+}
+.live-ink details[open] svg {
+  transform: rotate(180deg);
+}
+.live-ink .round-scores {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 20px;
+  padding: 12px;
+  background: #65765710;
+}
+.live-ink .round-scores span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.live-ink .snapshot-line > strong {
+  max-width: 24%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.live-ink .snapshot-line > small {
+  min-width: 38px;
+}
+.live-ink .snapshot-line span.tile {
+  width: 25px;
+}
+.live-ink .record-pages :is(button, summary):hover {
+  background: #71876825;
+}
+.live-ink .row[aria-pressed='true'] {
+  color: #345836;
+  background: #607e5618;
+}
+.paper-picker > div {
+  background: #071d18a6;
+  backdrop-filter: blur(3px);
+}
+.paper-picker [aria-label='搓牌选牌面板'] {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  color-scheme: light;
+  background: linear-gradient(115deg, #fcfaef, #f4efdd);
+  border: 1px solid #b7b59b;
+  box-shadow: 0 17px 62px #061c175e;
+  border-radius: 4px 12px;
+  --gold: #254636;
+}
+.paper-picker [role='dialog'] header {
+  border-bottom: 2px solid #697f63;
+  padding-bottom: 8px;
+  align-items: center;
+}
+.paper-picker [role='dialog'] header strong {
+  font: 600 21px var(--serif);
+}
+.paper-picker [role='dialog'] header button,
+.paper-picker [role='dialog'] button[title] {
+  background: #fffdf5;
+  color: var(--ink);
+  border: 1px solid #c4c4a6;
+  border-radius: 4px 8px;
+}
+.paper-picker [role='dialog'] button[title] span:not([data-tile-src]) {
+  background: var(--ink);
+  color: #fff9e8;
+}
+.paper-picker [role='dialog'] button[title]:disabled {
+  opacity: 0.4;
+}
+.paper-picker [role='dialog'] footer b {
+  color: var(--red);
+}
+@media (max-height: 420px) {
+  .paper-picker [role='dialog'] header small {
+    display: none;
+  }
+  .live-ink .record-tools {
+    padding: 6px 0;
+  }
+  .live-ink .record-pages {
+    max-height: 60dvh;
+  }
+}

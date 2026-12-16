@@ -26,13 +26,14 @@ function table(ranks, drawn = false) {
   state.players[player].handCount = ranks.length;
   if (drawn) state.lastDrawnIndex = ranks.length - 1;
 
-  function render(action) {
+  function render(action, options = {}) {
     if (action) state = gameReducer(state, { player, ...action });
     const tiles = tracker.buildDescriptors({
       state,
       interaction: { legalDiscards: [], baoTingActions: [] },
       ting: { discardTingHints: new Map() },
       exchangeSelectedIndices: [],
+      ...options,
     });
     assert.equal(new Set(ids(tiles)).size, tiles.length);
     return tiles;
@@ -107,4 +108,45 @@ test('联机快照直接落河时，旧弃牌和剩余同名牌不会替换点�
   const river = tiles => tiles.filter(d => d.zone === 'river');
   assert.deepEqual(ids(river(after)), [river(before)[0].uid, hand(before)[1].uid]);
   assert.deepEqual(ids(hand(after).slice(1, 3)), [hand(before)[2].uid, hand(before).at(-1).uid]);
+});
+
+test('搓牌模式复用原手牌实体，点选同名牌或摸牌时保留准确下标', () => {
+  const { render } = table([1, 2, 2, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 2], true);
+  const before = hand(render());
+  const interaction = {
+    canDebugSwap: true,
+    handInteractionMode: 'normal',
+    canDiscard: true,
+    legalDiscards: [{ type: 'discard', card: wan(2) }],
+    baoTingActions: [],
+  };
+  const active = hand(render(null, { interaction, debugSwapEnabled: true }));
+  assert.deepEqual(ids(active), ids(before));
+  for (const [handIndex, tile] of active.entries()) {
+    assert.deepEqual(tile.interaction, { handIndex, card: tile.card, canPlay: true, mode: 'debug' });
+  }
+  const normal = hand(render(null, { interaction, debugSwapEnabled: false }));
+  assert.deepEqual(ids(normal), ids(before));
+  assert.equal(normal[0].interaction.canPlay, false);
+  assert.equal(normal[13].interaction.mode, 'discard');
+  assert.equal(normal[13].interaction.canPlay, true);
+});
+
+test('切换牌面大小只放大本家手牌，摸牌与一至四组副露均留有间距', async () => {
+  const { computeTileTarget } = await vite.ssrLoadModule('/src/world/TableLayoutEngine.ts');
+  const { TILE_W } = await vite.ssrLoadModule('/src/world/RoundedTileFactory.ts');
+  const target = (desc, tileSize) => computeTileTarget(desc, {
+    isHovered: false, isTouchSelected: false, tileSize, elapsed: 0,
+  });
+  const handTile = { zone: 'hand', side: 0, subIndex: 0, slotIndex: 13, hasDrawnGap: true };
+  const other = { ...handTile, side: 1 };
+  assert.deepEqual(target(other, 'large'), target(other, 'standard'));
+  assert.ok(target(handTile, 'large').scale.x > target(handTile, 'standard').scale.x);
+  for (const size of ['standard', 'large']) {
+    for (let groups = 1; groups <= 4; groups++) {
+      const drawn = target({ ...handTile, slotIndex: 13 - 3 * groups }, size);
+      const meld = target({ zone: 'meld_peng', side: 0, slotIndex: groups - 1, subIndex: 0 }, size);
+      assert.ok(drawn.position.x + TILE_W * drawn.scale.x / 2 < meld.position.x - TILE_W / 2);
+    }
+  }
 });

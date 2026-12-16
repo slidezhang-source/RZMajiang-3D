@@ -42,7 +42,7 @@ export interface TileInteractionMeta {
   handIndex: number;
   card: Card;
   canPlay: boolean;
-  mode: 'discard' | 'bao_ting' | 'exchange';
+  mode: 'discard' | 'bao_ting' | 'exchange' | 'debug';
 }
 
 export interface PhysicalTileDescriptor {

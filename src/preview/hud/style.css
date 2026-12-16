@@ -1,0 +1,9 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font:
+    14px/1.45 'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+}
