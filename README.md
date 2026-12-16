@@ -7,7 +7,7 @@
 环境要求：Node.js 18+
 
 ```bash
-npm install      # 自动拉取 RZMajiang 核心依赖并同步牌面贴图与语音资源
+npm install      # 自动拉取 RZMajiang 核心依赖并同步牌面贴图资源
 npm run dev      # 启动本地开发服务：http://localhost:5174/
 ```
 
@@ -20,7 +20,7 @@ npm run preview  # 预览构建产物（0.0.0.0:5993）
 
 ## 服务器一键部署（默认 `5993` 端口）
 
-在服务器上克隆仓库后，直接运行 `./deploy.sh` 即可自动完成依赖安装、贴图/语音同步、生产构建、后台守护启动以及 `/health` 健康检查：
+在服务器上克隆仓库后，直接运行 `./deploy.sh` 即可自动完成依赖安装、贴图同步、生产构建、后台守护启动以及 `/health` 健康检查：
 
 ```bash
 git clone https://github.com/slidezhang-source/RZMajiang-3D.git

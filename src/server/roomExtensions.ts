@@ -1,4 +1,11 @@
 import { resolveNextDealerFromSettlement } from '../core/roundOpening';
+import {
+  defaultSeatVoices,
+  isVoicePackId,
+  pickUnusedVoicePack,
+  type SeatVoicesMap,
+  type VoicePackId,
+} from '../core/voicePacks';
 import type { PlayerId, SettlementResult } from '@engine/types/game';
 import { GameRoom } from '@server/GameRoom';
 import { GameSession } from '@server/GameSession';
@@ -12,6 +19,7 @@ export const DEFAULT_ROOM_ROUND_LIMIT = 8;
 export interface RoomMetaState {
   initialCoins: number;
   balances: Record<PlayerId, number>;
+  seatVoices: SeatVoicesMap;
   roundLimit: number;
   roundsPlayedInSeries: number;
   nextDealer?: PlayerId;
@@ -19,11 +27,13 @@ export interface RoomMetaState {
 
 export interface ExtendedRoomSeatView extends RoomSeatView {
   coins: number;
+  voicePack: VoicePackId;
 }
 
 export interface ExtendedRoomStateView extends RoomStateView {
   initialCoins: number;
   seatCoins: Record<PlayerId, number>;
+  seatVoices: SeatVoicesMap;
   roundLimit: number;
   roundsPlayedInSeries: number;
   seriesFinished: boolean;
@@ -45,6 +55,7 @@ interface InternalGameRoom {
   ledger: { version: number; games: unknown[] };
   startGame: (playerId: PlayerId) => void;
   setReady: (playerId: PlayerId, ready: boolean) => void;
+  addBot: (playerId: PlayerId, strategy?: unknown) => void;
   broadcastRoomState: () => void;
   sendRoomState: (playerId: PlayerId) => void;
   requireSeat: (playerId: PlayerId) => InternalSeat;
@@ -94,6 +105,7 @@ export function getRoomMetaState(room: GameRoom): RoomMetaState {
         2: DEFAULT_ROOM_INITIAL_COINS,
         3: DEFAULT_ROOM_INITIAL_COINS,
       },
+      seatVoices: defaultSeatVoices(0),
       roundLimit: DEFAULT_ROOM_ROUND_LIMIT,
       roundsPlayedInSeries: 0,
       nextDealer: undefined,
@@ -101,6 +113,22 @@ export function getRoomMetaState(room: GameRoom): RoomMetaState {
     roomMetaMap.set(room, state);
   }
   return state;
+}
+
+export function setRoomSeatVoice(
+  room: GameRoom,
+  playerId: PlayerId,
+  rawVoice: unknown,
+): void {
+  const internal = room as unknown as InternalGameRoom;
+  internal.requireSeat(playerId);
+  if (!isVoicePackId(rawVoice)) {
+    throw new Error('不支持的语音类型');
+  }
+  const state = getRoomMetaState(room);
+  state.seatVoices[playerId] = rawVoice;
+  internal.roomRevision += 1;
+  internal.broadcastRoomState();
 }
 
 export function setRoomInitialCoins(room: GameRoom, playerId: PlayerId, rawAmount: unknown): void {
@@ -236,6 +264,27 @@ export function installRoomExtensions(): void {
   const origSendGameEvent = proto.sendGameEvent;
   const origRoomStateFor = proto.roomStateFor;
   const origSetReady = proto.setReady;
+  const origAddBot = proto.addBot;
+
+  proto.addBot = function (this: GameRoom, playerId: PlayerId, strategy?: unknown) {
+    const internal = this as unknown as InternalGameRoom;
+    const beforeOccupied = new Set(
+      internal.seats.filter((s): s is InternalSeat => Boolean(s)).map((s) => s.playerId),
+    );
+    origAddBot.call(internal, playerId, strategy);
+    const added = internal.seats.find(
+      (s): s is InternalSeat => s !== null && !beforeOccupied.has(s.playerId),
+    );
+    if (added) {
+      const meta = getRoomMetaState(this);
+      const usedVoices = Array.from(beforeOccupied).map((id) => meta.seatVoices[id]);
+      if (usedVoices.includes(meta.seatVoices[added.playerId])) {
+        meta.seatVoices[added.playerId] = pickUnusedVoicePack(usedVoices, added.playerId);
+        internal.roomRevision += 1;
+        internal.broadcastRoomState();
+      }
+    }
+  };
 
   proto.startGame = function (this: GameRoom, playerId: PlayerId) {
     const internal = this as unknown as InternalGameRoom;
@@ -287,6 +336,7 @@ export function installRoomExtensions(): void {
       ...base,
       initialCoins: meta.initialCoins,
       seatCoins: { ...meta.balances },
+      seatVoices: { ...meta.seatVoices },
       roundLimit: meta.roundLimit,
       roundsPlayedInSeries: meta.roundsPlayedInSeries,
       seriesFinished,
@@ -295,6 +345,7 @@ export function installRoomExtensions(): void {
           ? {
               ...seat,
               coins: meta.balances[seat.playerId] ?? meta.initialCoins,
+              voicePack: meta.seatVoices[seat.playerId],
             }
           : null,
       ),

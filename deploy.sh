@@ -80,7 +80,7 @@ get_build_commit() {
 }
 
 install_dependencies() {
-  info "安装项目与 RZMajiang 依赖（并同步牌图/语音资源）…"
+  info "安装项目与 RZMajiang 依赖（并同步牌图资源）…"
   if [[ -f "$PROJECT_DIR/package-lock.json" ]]; then
     (cd "$PROJECT_DIR" && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund))
   else

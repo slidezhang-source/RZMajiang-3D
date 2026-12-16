@@ -19,6 +19,7 @@ import { settlementEffects, winningEffects } from '@rz-client/components/settlem
 import { OnlineGameClient } from '@rz-client/online/OnlineGameClient';
 import { createInitialState, gameReducer, type GameEffect, type UIState } from '@rz-client/state/gameReducer';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { loadSelfVoicePack, type SeatVoicesMap, type VoicePackId } from './voicePacks';
 
 const RESUME_STORAGE_KEY = 'rzmajiang-online-resume';
 
@@ -27,12 +28,14 @@ type RoomRuleFields = 'scoringRules' | 'chickenRules';
 
 export interface OnlineSeatView extends RoomSeatView {
   coins?: number;
+  voicePack?: VoicePackId;
 }
 
 export type ReceivedRoomState = Omit<RoomStateView, RoomRuleFields | 'seats'> &
   Partial<Pick<RoomStateView, RoomRuleFields>> & {
     initialCoins?: number;
     seatCoins?: Record<PlayerId, number>;
+    seatVoices?: SeatVoicesMap;
     roundLimit?: number;
     roundsPlayedInSeries?: number;
     seriesFinished?: boolean;
@@ -77,6 +80,7 @@ export function useOnlineRoomGame(enabled = true): {
   addBot: (strategy: AgentStrategyProfile) => void;
   removeBot: (playerId: PlayerId) => void;
   setSeatStrategy: (playerId: PlayerId, strategy: AgentStrategyProfile) => void;
+  setSeatVoice: (voicePack: VoicePackId) => void;
   startGame: () => void;
   setGameRules: (rules: import('@engine/config/game').GameRules) => void;
   setAIInterval: (ms: number) => void;
@@ -382,6 +386,7 @@ export function useOnlineRoomGame(enabled = true): {
       const client = await connect();
       client.send('create_room', {
         nickname,
+        voicePack: loadSelfVoicePack(),
         ...(initialCoins === undefined ? {} : { initialCoins }),
         ...(roundLimit === undefined ? {} : { roundLimit }),
       });
@@ -393,7 +398,7 @@ export function useOnlineRoomGame(enabled = true): {
     async (roomCode: string, nickname: string) => {
       setLobby((current) => ({ ...current, error: null }));
       const client = await connect();
-      client.send('join_room', { roomCode, nickname });
+      client.send('join_room', { roomCode, nickname, voicePack: loadSelfVoicePack() });
     },
     [connect],
   );
@@ -416,6 +421,17 @@ export function useOnlineRoomGame(enabled = true): {
   const setSeatStrategy = useCallback((playerId: PlayerId, strategy: AgentStrategyProfile) => {
     const binding = bindingRef.current;
     if (binding) clientRef.current?.send('set_seat_strategy', { playerId, strategy }, binding.roomId);
+  }, []);
+
+  const setSeatVoice = useCallback((voicePack: VoicePackId) => {
+    const binding = bindingRef.current;
+    if (binding) {
+      clientRef.current?.send(
+        'set_seat_voice' as ClientCommandType,
+        { voicePack },
+        binding.roomId,
+      );
+    }
   }, []);
 
   const startGame = useCallback(() => {
@@ -516,6 +532,7 @@ export function useOnlineRoomGame(enabled = true): {
     addBot,
     removeBot,
     setSeatStrategy,
+    setSeatVoice,
     startGame,
     setAIInterval(ms) {
       const binding = bindingRef.current;
