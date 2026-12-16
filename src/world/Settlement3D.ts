@@ -284,6 +284,7 @@ export class Settlement3DStage {
       const isGold = goldCards.some((g) => cardEq(g, c));
       const mat = this.chickenFinish.apply(base, isGold ? 'chicken_gold' : 'chicken_fan');
       const mesh = new T.Mesh(this.tileFactory.geometry, mat);
+      this.chickenFinish.setGoldHalo(mesh, isGold);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.position.set((i - (jiCards.length - 1) / 2) * gap, 0.34, -0.05);
       mesh.rotation.set(-Math.PI / 2 + 0.36, 0, 0);
