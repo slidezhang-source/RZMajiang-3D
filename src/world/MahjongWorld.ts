@@ -120,6 +120,8 @@ export class MahjongWorld {
   private wasAnimating = false;
   private wasTilesFlying = false;
   private container: HTMLElement | null = null;
+  private readonly viewportSize = new THREE.Vector2(64, 64);
+  private readonly rendererSize = new THREE.Vector2();
   private readonly adaptiveResolution = window.matchMedia('(pointer: coarse)').matches;
   private qualitySampleMs = 0;
   private slowFrameMs = 0;
@@ -136,8 +138,8 @@ export class MahjongWorld {
     this.camera.lookAt(this.desiredTarget);
 
     this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setSize(64, 64);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // CSS 负责让画布铺满容器，预热阶段只分配小尺寸的绘图缓冲区。
+    this.renderer.setDrawingBufferSize(this.viewportSize.x, this.viewportSize.y, Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -223,7 +225,7 @@ export class MahjongWorld {
             slotIndex: uid,
             subIndex: 0,
             groupTotal: highlights.length,
-            hasTingMarker: uid === 1,
+            hasTingMarker: uid === 1 || uid === 2,
             isBestTing: uid === 1,
           })),
           { tileSize: this.tileSize, hoveredHandIndex: null, touchSelectedHandIndex: null, elapsed: 0 },
@@ -463,7 +465,7 @@ export class MahjongWorld {
     this.camera.aspect = w / h;
     this.refreshCameraTargets();
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.viewportSize.set(w, h);
     this.requestFrame();
   };
 
@@ -1049,24 +1051,21 @@ export class MahjongWorld {
 
   // Only use consecutive active frames to judge headroom. An intentional pause
   // while a player thinks must never reduce resolution.
-  private adjustResolution(interval: number): void {
-    if (!this.adaptiveResolution || interval <= 0) return;
+  private selectPixelRatio(current: number, interval: number): number {
+    if (!this.adaptiveResolution || interval <= 0) return current;
     const duration = Math.min(interval, 100);
     this.qualitySampleMs += duration;
     if (interval > 24) this.slowFrameMs += duration;
-    if (this.qualitySampleMs < 1500) return;
+    if (this.qualitySampleMs < 1500) return current;
     const slowShare = this.slowFrameMs / this.qualitySampleMs;
     this.qualitySampleMs = this.slowFrameMs = 0;
     const ceiling = Math.min(window.devicePixelRatio, 2);
-    const current = this.renderer.getPixelRatio();
     this.smoothWindows = slowShare < 0.05 ? this.smoothWindows + 1 : 0;
     let next = current;
     if (slowShare > 0.30) next = Math.max(Math.min(ceiling, 1.25), current - 0.25);
     else if (this.smoothWindows >= 6) next = Math.min(ceiling, current + 0.25);
-    if (next !== current) {
-      this.renderer.setPixelRatio(next);
-      this.smoothWindows = 0;
-    }
+    if (next !== current) this.smoothWindows = 0;
+    return next;
   }
 
   private loop = (now: number): void => {
@@ -1128,7 +1127,6 @@ export class MahjongWorld {
     ) {
       this.renderer.shadowMap.needsUpdate = true;
     }
-    this.drawScene();
     const animating =
       this.tilePool.tilesMoving ||
       holdCamera ||
@@ -1140,8 +1138,15 @@ export class MahjongWorld {
       spotlightMoving ||
       cameraMoving ||
       this.tableEnv.seaFlowing;
+
+    // 改变尺寸或像素比会清空 WebGL 画布，合并到实际绘制前，避免提交空白帧。
+    const current = this.renderer.getPixelRatio();
+    const ratio = animating && this.wasAnimating ? this.selectPixelRatio(current, interval) : current;
+    if (ratio !== current || !this.renderer.getSize(this.rendererSize).equals(this.viewportSize)) {
+      this.renderer.setDrawingBufferSize(this.viewportSize.x, this.viewportSize.y, ratio);
+    }
+    this.drawScene();
     if (animating) {
-      if (this.wasAnimating) this.adjustResolution(interval);
       this.requestFrame();
     } else if (this.tableEnv.decorationsMoving || this.tilePool.decorationsMoving) {
       this.idleTimer = window.setTimeout(this.requestFrame, 50);
@@ -1159,7 +1164,7 @@ export class MahjongWorld {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointerup', this.onPointerUp);
     this.stopMachineSound?.();
-    this.tilePool.cancelShuffle();
+    this.tilePool.dispose();
     this.tableEnv.endMachineShuffle();
     this.die.dispose();
     this.baoTingLight.dispose();
@@ -1168,6 +1173,7 @@ export class MahjongWorld {
     this.multiPaoStorm.dispose();
     this.hu3d.dispose();
     this.settlement3d.dispose();
+    this.chickenFinish.dispose();
     this.coinStacks.dispose();
     this.controls.dispose();
     this.paperTexture.dispose();

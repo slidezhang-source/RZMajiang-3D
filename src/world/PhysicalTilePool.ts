@@ -1,5 +1,6 @@
 import type { Card } from '@engine/types/card';
 import type { BlastTile } from './KongBlast';
+import { TingSeals } from './TingSeals';
 import { ChickenFinish } from './ChickenFinish';
 import * as THREE from 'three';
 import { PHYSICAL_POOL_SIZE } from '../core/tileMapper';
@@ -26,8 +27,7 @@ interface TileEntity {
   uid: number;
   root: THREE.Group;
   tileMesh: THREE.Mesh;
-  tingDiamond: THREE.Mesh;
-  bestRing: THREE.Mesh;
+  tingSeal: THREE.Sprite;
   glowHalo: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>;
   kongArrow: THREE.Mesh;
   initialized: boolean;
@@ -50,8 +50,8 @@ const HIGHLIGHT_COLORS: Record<'same_card'|'recommended', { hex: number; opacity
 
 /**
  * 108 (+4 冗余) 张持久化实体麻将牌池：
- * 统一管理每张牌的平滑插值、抛物线抓打飞行弧线、进听翠玉钻标、最优出牌金环、
- * 桌面同名牌泛光联动、杠牌来源铜标与贵州捉鸡专属印章光效。
+ * 统一管理每张牌的平滑插值、抛物线抓打飞行弧线、听牌青印与最优出牌朱印、
+ * 桌面同名牌泛光联动、杠牌来源铜标与捉鸡玉釉光效。
  */
 export class PhysicalTilePool {
   readonly group = new THREE.Group();
@@ -63,23 +63,10 @@ export class PhysicalTilePool {
   wallHead?: THREE.Group;
   private readonly latestPointer: THREE.Mesh;
   private readonly chickenFinish = new ChickenFinish();
-
+  private chickenRevealStart: number | null = null;
 
   // 共享装饰几何体与材质
-  private readonly diamondGeo = new THREE.OctahedronGeometry(0.085, 0);
-  private readonly diamondMat = new THREE.MeshStandardMaterial({
-    color: 0x34d399,
-    emissive: 0x10b981,
-    emissiveIntensity: 0.85,
-    roughness: 0.2,
-    metalness: 0.3,
-  });
-  private readonly bestRingGeo = new THREE.TorusGeometry(TILE_W * 0.48, 0.024, 8, 28);
-  private readonly bestRingMat = new THREE.MeshBasicMaterial({
-    color: 0xf5d061,
-    transparent: true,
-    opacity: 0.92,
-  });
+  private readonly tingSeals = new TingSeals();
   private readonly haloGeo = new THREE.BoxGeometry(TILE_W + 0.065, TILE_H + 0.065, TILE_D + 0.065);
   private readonly arrowGeo = new THREE.ConeGeometry(0.075, 0.16, 3);
   private readonly arrowMat = new THREE.MeshStandardMaterial({
@@ -114,6 +101,12 @@ export class PhysicalTilePool {
     this.group.add(this.latestPointer);
   }
 
+  dispose(): void {
+    this.cancelShuffle();
+    this.tingSeals.dispose();
+    this.chickenFinish.dispose();
+  }
+
   private createEntity(uid: number): TileEntity {
     const root = new THREE.Group();
     root.visible = false;
@@ -127,18 +120,8 @@ export class PhysicalTilePool {
     tileMesh.userData = { uid };
     root.add(tileMesh);
 
-    // 进听翠玉菱形钻标（位于立式手牌顶端）
-    const tingDiamond = new THREE.Mesh(this.diamondGeo, this.diamondMat);
-    tingDiamond.position.set(0, TILE_H / 2 + 0.16, 0.02);
-    tingDiamond.scale.set(0.85, 1.25, 0.85);
-    tingDiamond.visible = false;
-    root.add(tingDiamond);
-
-    // 最优出牌金色椭圆光环（位于手牌顶部钻标周围）
-    const bestRing = new THREE.Mesh(this.bestRingGeo, this.bestRingMat);
-    bestRing.position.set(0, TILE_H / 2 + 0.16, 0.02);
-    bestRing.visible = false;
-    root.add(bestRing);
+    const tingSeal = this.tingSeals.create();
+    root.add(tingSeal);
 
     // 柔和泛光外罩（用于 AI 推荐、桌面同名牌联动、捉鸡高亮）
     const glowMat = new THREE.MeshBasicMaterial({
@@ -162,8 +145,7 @@ export class PhysicalTilePool {
       uid,
       root,
       tileMesh,
-      tingDiamond,
-      bestRing,
+      tingSeal,
       glowHalo,
       kongArrow,
       initialized: false,
@@ -338,6 +320,7 @@ export class PhysicalTilePool {
     this.activePhysicsRunner = runner;
 
     for (const ent of this.entities) {
+      this.chickenFinish.setGoldHalo(ent.tileMesh, false);
       ent.descriptor = null;
       ent.initialized = false;
       ent.insertion = null;
@@ -443,12 +426,17 @@ export class PhysicalTilePool {
     },
   ): void {
     const activeByUid = new Map<number, PhysicalTileDescriptor>();
+    let hasChicken = false;
     // 牌墙从尾至头、每墩从底至顶，最后一张即下一张要翻的牌。
     this.wallHead = undefined;
     for (const d of descriptors) {
       if (d.visible && d.zone === 'wall') this.wallHead = this.entities[d.uid]?.root;
+      if (d.visible && d.highlight.startsWith('chicken_')) hasChicken = true;
       activeByUid.set(d.uid, d);
     }
+    // 同一轮结算会多次同步牌桌，只在鸡牌首次出现时浸染一次。
+    if (!hasChicken) this.chickenRevealStart = null;
+    else if (this.chickenRevealStart === null) this.chickenRevealStart = opts.elapsed;
 
     for (const ent of this.entities) {
       const desc = activeByUid.get(ent.uid);
@@ -467,7 +455,8 @@ export class PhysicalTilePool {
 
       // 更新牌面材质（象牙白 / 暗淡锁定态）
       const dimmed = Boolean(desc.isDimmed);
-      ent.tileMesh.material = this.chickenFinish.apply(this.factory.getMaterials(desc.card, dimmed),desc.highlight);
+      ent.tileMesh.material = this.chickenFinish.apply(this.factory.getMaterials(desc.card, dimmed), desc.highlight);
+      this.chickenFinish.setGoldHalo(ent.tileMesh, desc.highlight === 'chicken_gold');
 
       // 计算目标空间位姿
       const isSelfHand = desc.zone === 'hand' && desc.side === 0;
@@ -542,8 +531,8 @@ export class PhysicalTilePool {
       }
 
       // 装饰件显隐与色彩更新
-      ent.tingDiamond.visible = Boolean(desc.hasTingMarker);
-      ent.bestRing.visible = Boolean(desc.isBestTing);
+      if (desc.hasTingMarker) this.tingSeals.show(ent.tingSeal, Boolean(desc.isBestTing));
+      else ent.tingSeal.visible = false;
 
       if (desc.highlight === 'recommended' || desc.highlight === 'same_card') {
         const cfg = HIGHLIGHT_COLORS[desc.highlight];
@@ -587,10 +576,12 @@ export class PhysicalTilePool {
       tileSize: TileSizeMode;
     },
   ): void {
-    this.chickenFinish.time.value=elapsed;
+    this.chickenFinish.time.value = elapsed;
+    this.chickenFinish.reveal.value = this.chickenRevealStart === null
+      ? 1 : THREE.MathUtils.clamp((elapsed - this.chickenRevealStart) / 0.88, 0, 1);
     this.tilesMoving = Boolean(this.shuffleFrame);
     this.tilesFlying = Boolean(this.shuffleFrame);
-    this.decorationsMoving = false;
+    this.decorationsMoving = this.chickenFinish.reveal.value < 1;
     if (this.shuffleFrame) return this.shuffleFrame(elapsed);
     const smooth = 1 - Math.exp(-16 * Math.min(dt, 0.05));
     const holdHand = this.entities.some((ent) =>
@@ -626,7 +617,7 @@ export class PhysicalTilePool {
           1 - Math.abs(ent.root.quaternion.dot(ent.targetQuat)) > 1e-8) {
         this.tilesMoving = true;
       }
-      if (ent.tingDiamond.visible || ent.bestRing.visible || desc.highlight === 'chicken_gold') {
+      if (desc.highlight === 'chicken_gold' || desc.highlight === 'chicken_chong' || desc.highlight === 'chicken_ze') {
         this.decorationsMoving = true;
       }
 
@@ -662,14 +653,6 @@ export class PhysicalTilePool {
       ent.root.quaternion.slerp(ent.targetQuat, smooth);
       ent.root.scale.lerp(ent.targetScale, smooth);
 
-      // 钻标与金环微呼吸动画
-      if (ent.tingDiamond.visible) {
-        ent.tingDiamond.rotation.y = elapsed * 2.2;
-        ent.tingDiamond.position.y = TILE_H / 2 + 0.16 + Math.sin(elapsed * 3.8) * 0.025;
-      }
-      if (ent.bestRing.visible) {
-        ent.bestRing.rotation.z = elapsed * 1.5;
-      }
       // 最新弃牌跳动金锥指针
       if (desc.isLatestDiscard || desc.zone === 'pending_discard') {
         this.latestPointer.position.set(
