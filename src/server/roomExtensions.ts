@@ -1,7 +1,10 @@
+import { resolveNextDealerFromSettlement } from '../core/roundOpening';
 import type { PlayerId, SettlementResult } from '@engine/types/game';
 import { GameRoom } from '@server/GameRoom';
 import { GameSession } from '@server/GameSession';
 import type { RoomSeatView, RoomStateView } from '@server/protocol';
+
+export { resolveNextDealerFromSettlement };
 
 export const DEFAULT_ROOM_INITIAL_COINS = 200;
 export const DEFAULT_ROOM_ROUND_LIMIT = 8;
@@ -98,32 +101,6 @@ export function getRoomMetaState(room: GameRoom): RoomMetaState {
     roomMetaMap.set(room, state);
   }
   return state;
-}
-
-/**
- * 依据本局结算结果计算下一局庄家（不改引擎，直接注入 GameEngine.start({ dealer })）：
- * - 流局：延续上一局庄家
- * - 一炮多响（点炮且赢家数 > 1）：放炮者坐庄
- * - 普通胡 / 自摸（单一胡牌家）：上一局胡牌者坐庄
- * - 第一局或胡牌者无效：undefined（交由引擎按 seed 随机定庄）
- */
-export function resolveNextDealerFromSettlement(
-  result: SettlementResult,
-  activeIds: readonly PlayerId[],
-): PlayerId | undefined {
-  let candidate: PlayerId | undefined;
-  if (result.paymentType === 'liuju') {
-    candidate = result.dealer;
-  } else if (
-    result.paymentType === 'dianpao' &&
-    (result.huPlayers?.length ?? 0) > 1 &&
-    result.dianPaoPlayer !== undefined
-  ) {
-    candidate = result.dianPaoPlayer;
-  } else if (result.huPlayer !== null) {
-    candidate = result.huPlayer;
-  }
-  return candidate !== undefined && activeIds.includes(candidate) ? candidate : undefined;
 }
 
 export function setRoomInitialCoins(room: GameRoom, playerId: PlayerId, rawAmount: unknown): void {

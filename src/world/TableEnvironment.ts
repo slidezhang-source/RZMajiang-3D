@@ -40,7 +40,9 @@ export class TableEnvironment {
     return this.seaActive || this.seaRawBlend > 0.001;
   }
 
-  constructor() {
+  readonly paperBlend = { value: 0 };
+
+  constructor(private readonly paperTexture?: THREE.Texture) {
     this.centerCanvas = document.createElement('canvas');
     this.centerCanvas.width = 512;
     this.centerCanvas.height = 512;
@@ -84,7 +86,7 @@ export class TableEnvironment {
       roughness: 0.88,
       metalness: 0.02,
     });
-    feltMat.customProgramCacheKey = () => 'rz-sea-felt-v1';
+    feltMat.customProgramCacheKey = () => this.paperTexture ? 'rz-paper-felt' : 'rz-sea-felt-v1';
     feltMat.onBeforeCompile = (shader) => {
       shader.uniforms.seaBlend = this.seaUniforms.seaBlend;
       shader.uniforms.seaTime = this.seaUniforms.seaTime;
@@ -153,6 +155,17 @@ export class TableEnvironment {
               + vec3(0.18, 0.28, 0.29) * slopeShine * caustic * 0.3;
             totalEmissiveRadiance += waterGlow * seaMask;`,
           );
+      // 主桌面、入牌口和升降板按世界坐标取样，洗牌时花纹连续且不遮挡开槽。
+      if (this.paperTexture) {
+        shader.uniforms.paperTexture = { value: this.paperTexture };
+        shader.uniforms.paperBlend = this.paperBlend;
+        shader.fragmentShader = 'uniform sampler2D paperTexture;\nuniform float paperBlend;\n' +
+          shader.fragmentShader.replace('#include <opaque_fragment>', `
+            vec2 feltUV = vec2(seaWorldPos.x, -seaWorldPos.z) / ${TABLE_INNER} + 0.5;
+            float ink = paperBlend * (1.0 - seaBlend) * smoothstep(0.8, 1.0, seaUpNormal);
+            outgoingLight = mix(outgoingLight, texture2D(paperTexture, feltUV).rgb, ink);
+            #include <opaque_fragment>`);
+      }
     };
     this.felt = new THREE.Mesh(new THREE.BoxGeometry(TABLE_INNER, 0.32, TABLE_INNER), feltMat);
     this.felt.position.y = -0.16;
@@ -291,6 +304,7 @@ export class TableEnvironment {
     wallRemaining: number;
     activeSide: TableSide | null;
     statusLabel: string;
+    rolling?: boolean;
     seaActive: boolean;
     dealerSide: TableSide | null;
     seaBlendOverride?: number | null;
@@ -301,7 +315,7 @@ export class TableEnvironment {
     this.hasActiveTurn = activeSide !== null;
     this.decorationsMoving = this.seaFlowing || this.hasActiveTurn;
 
-    const sig = `${wallRemaining}|${activeSide}|${statusLabel}|${seaActive}|${dealerSide}`;
+    const sig = `${wallRemaining}|${activeSide}|${statusLabel}|${seaActive}|${dealerSide}|${Boolean(params.rolling)}`;
     if (sig === this.lastSignature) return;
     this.lastSignature = sig;
 
@@ -333,18 +347,27 @@ export class TableEnvironment {
       ctx.restore();
     }
 
-    ctx.fillStyle = seaActive ? '#7dd3fc' : '#9fb8ae';
-    ctx.font = '500 30px "PingFang SC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(seaActive ? '海底捞月 · 剩余' : '剩余牌墙', 256, 168);
-
-    ctx.fillStyle = '#f4eddb';
-    ctx.font = '700 124px "PingFang SC", sans-serif';
-    ctx.fillText(String(wallRemaining), 256, 294);
+    if (params.rolling) {
+      // 掷骰时让出中央读数区，避免数字从骰子背后露出来。
+      ctx.strokeStyle = '#ab8c51';
+      for (const radius of [150, 156]) {
+        ctx.beginPath();
+        ctx.arc(256, 228, radius, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = seaActive ? '#7dd3fc' : '#9fb8ae';
+      ctx.font = '500 30px "PingFang SC", sans-serif';
+      ctx.fillText(seaActive ? '海底捞月 · 剩余' : '剩余牌墙', 256, 168);
+      ctx.fillStyle = '#f4eddb';
+      ctx.font = '700 124px "PingFang SC", sans-serif';
+      ctx.fillText(String(wallRemaining), 256, 294);
+    }
 
     ctx.fillStyle = '#d6ba7e';
     ctx.font = '600 32px "PingFang SC", sans-serif';
-    ctx.fillText(statusLabel, 256, 376);
+    ctx.fillText(statusLabel, 256, params.rolling ? 427 : 376);
 
     this.centerTex.needsUpdate = true;
 

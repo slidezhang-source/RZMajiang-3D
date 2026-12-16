@@ -27,7 +27,11 @@ function readStyle() {
 }
 
 // 上游设置对话框没有 children 插槽，将控件挂到原生 dialog 内以保留焦点管理。
-function EffectSettings({ value, select }: { value: string; select: (style: string) => void }) {
+function EffectSettings({ children, value, select }: {
+  children: React.ReactNode;
+  value: string;
+  select: (style: string) => void;
+}) {
   const [slot] = useState(() => document.createElement('div'));
   useLayoutEffect(() => {
     document.getElementById('table-settings-title')?.closest('header')?.after(slot);
@@ -35,7 +39,8 @@ function EffectSettings({ value, select }: { value: string; select: (style: stri
   }, [slot]);
   return createPortal(
     <fieldset className="rz3d-effect-settings">
-      <legend>特效设置</legend>
+      <legend>界面与特效</legend>
+      {children}
       <label>
         碰、杠、基础胡
         <select aria-label="特效风格" value={value} onChange={(e) => select(e.target.value)}>
@@ -131,7 +136,7 @@ export default function TableEffects({
   onCoinDeltas,
   worldRef,
   side,
-  settingsOpen,
+  settingsContent,
   shuffling,
   dianPaoWinners,
 }: {
@@ -145,7 +150,7 @@ export default function TableEffects({
   onCoinDeltas?: (deltas: Record<PlayerId, number> | null) => void;
   worldRef: React.RefObject<MahjongWorld>;
   side: TableSide;
-  settingsOpen: boolean;
+  settingsContent: React.ReactNode;
   shuffling: boolean;
   dianPaoWinners: readonly PlayerId[];
 }) {
@@ -501,7 +506,7 @@ export default function TableEffects({
 
   return (
     <>
-      {settingsOpen && (
+      {settingsContent && (
         <EffectSettings
           value={style}
           select={(value) => {
@@ -511,7 +516,9 @@ export default function TableEffects({
               localStorage.setItem(key, value);
             } catch {}
           }}
-        />
+        >
+          {settingsContent}
+        </EffectSettings>
       )}
       {effect && !basic(effect) && !hu3dSpec && !settlement3d && (
         <GameEffectLayer

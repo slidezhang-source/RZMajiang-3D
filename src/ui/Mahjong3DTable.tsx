@@ -15,7 +15,6 @@ import TableTool from '@rz-client/components/TableTool';
 import TableSettingsDialog from '@rz-client/components/TableSettingsDialog';
 import RulesGuidePanel from '@rz-client/components/RulesGuidePanel';
 import SnapshotPanel from '@rz-client/components/SnapshotPanel';
-import LogPanel from '@rz-client/components/LogPanel';
 import DebugTilePicker from '@rz-client/components/DebugTilePicker';
 import ExitGameDialog from '@rz-client/components/ExitGameDialog';
 import ActionBar from '@rz-client/components/ActionBar';
@@ -44,6 +43,7 @@ import {
   type PlayerCoinsMap,
   type StoredPlayerCoinsSession,
 } from '../core/playerCoins';
+import { resolveNextDealerFromSettlement, rollPoints, wallCut } from '../core/roundOpening';
 import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
@@ -55,6 +55,9 @@ import {
   normalizeRoundLimit,
 } from './OnlineSeriesControls';
 import './hud.css';
+import PaperHud, { type TablePopup } from './paper/PaperHud';
+import { Tile } from './paper/art';
+import shell from '@rz-client/components/dialogShell.module.css';
 
 const COIN_PRESETS = [100, 200, 500, 1000] as const;
 
@@ -123,16 +126,16 @@ interface PendingAction {
   handIndex?: number;
 }
 
-type TablePopup =
-  | 'snapshot'
-  | 'log'
-  | 'settings'
-  | 'ting'
-  | 'debug'
-  | 'settlement'
-  | 'score'
-  | 'exit'
-  | 'guide';
+type HudStyle = 'paper' | 'classic';
+const HUD_STYLE_KEY = 'rz3d-hud-style';
+
+function readHudStyle(): HudStyle {
+  try {
+    return localStorage.getItem(HUD_STYLE_KEY) === 'classic' ? 'classic' : 'paper';
+  } catch {
+    return 'paper';
+  }
+}
 
 function signedScore(score: number): string {
   return `${score > 0 ? '+' : ''}${score}`;
@@ -147,6 +150,8 @@ const OTHER_SEAT_SPECS = [
 
 export default function Mahjong3DTable() {
   const session = useTableSession();
+  const [hudStyle, setHudStyle] = useState(readHudStyle);
+  const paper = hudStyle === 'paper';
   const {
     supportsOnlineMode,
     isOnline,
@@ -189,6 +194,7 @@ export default function Mahjong3DTable() {
     noShuffleEnabled,
     setNoShuffleEnabled,
     startNewGame,
+    resumeDeal,
     rematchLocalGame,
     returnToStart,
   } = local;
@@ -243,10 +249,10 @@ export default function Mahjong3DTable() {
     setOpenPopup((cur) => (cur === popup ? null : popup));
   }, []);
   const closePopup = useCallback(() => setOpenPopup(null), []);
-  const toolsExpanded = toolsOpen || openPopup === 'snapshot' || openPopup === 'log';
+  const toolsExpanded = toolsOpen || openPopup === 'snapshot';
   const closeTools = useCallback(() => {
     setToolsOpen(false);
-    setOpenPopup((cur) => (cur === 'snapshot' || cur === 'log' ? null : cur));
+    setOpenPopup((cur) => (cur === 'snapshot' ? null : cur));
   }, []);
 
   // 报听三步门控选择状态
@@ -349,7 +355,8 @@ export default function Mahjong3DTable() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (openPopup === 'snapshot' || openPopup === 'log' || openPopup === 'ting' || openPopup === 'debug') {
+      if (debugSwapEnabled && !openPopup) setDebugSwapEnabled(false);
+      if (openPopup === 'snapshot' || openPopup === 'ting' || openPopup === 'hint' || openPopup === 'debug') {
         setOpenPopup(null);
       }
       if (seatsExpanded) {
@@ -362,7 +369,7 @@ export default function Mahjong3DTable() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openPopup, seatsExpanded, toolsOpen, closeTools]);
+  }, [openPopup, seatsExpanded, toolsOpen, closeTools, debugSwapEnabled]);
 
   // 108 实体麻将牌持久化追踪器与 Three.js 世界挂载
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -456,6 +463,15 @@ export default function Mahjong3DTable() {
   const triggerHandlerRef = useRef<(meta: TileInteractionMeta) => void>(() => {});
   triggerHandlerRef.current = (meta: TileInteractionMeta) => {
     if (!meta.canPlay || pendingActionRef.current) return;
+    if (meta.mode === 'debug') {
+      if (!debugSwapEnabled || !interaction.canDebugSwap) return;
+      setDebugReplaceIndex(meta.handIndex);
+      setDebugWallCards(getDebugWallCards());
+      setDebugSwapError(null);
+      setOpenPopup('debug');
+      return;
+    }
+    if (debugSwapEnabled) return;
     if (meta.mode === 'exchange') {
       setExchangeError('');
       setExchangeSelected((prev) =>
@@ -520,7 +536,7 @@ export default function Mahjong3DTable() {
 
     const host = canvasHostRef.current;
     if (!host || !preparedWorld) return;
-    preparedWorld.attach(host);
+    preparedWorld.attach(host, paper);
     preparedWorld.setCameraMode(cameraMode);
     preparedWorld.setTileSize(tileSize);
     worldRef.current = preparedWorld;
@@ -531,6 +547,10 @@ export default function Mahjong3DTable() {
     };
   }, [tableInactive, preparedWorld]);
 
+  useLayoutEffect(() => {
+    if (!tableInactive) preparedWorld?.setPaperHud(paper);
+  }, [preparedWorld, tableInactive, paper]);
+
   useEffect(() => {
     worldRef.current?.setCameraMode(cameraMode);
   }, [cameraMode]);
@@ -539,11 +559,19 @@ export default function Mahjong3DTable() {
     worldRef.current?.setTileSize(tileSize);
   }, [tileSize]);
 
+  const dealerId = state.settlement?.dealer ?? state.opening?.dealer ?? state.snapshots.at(-1)?.dealer;
+  const dealerSide = dealerId === undefined ? null :
+    resolveTableSide(state.players.map(p => p.id), state.selfPlayerId, dealerId);
+  const cut = useMemo(() => state.opening && dealerSide !== null
+    ? wallCut(dealerSide, rollPoints(state.opening.seed)) : undefined, [dealerSide, state.opening]);
+  const rolling = state.phase === 'dealing' && state.players.every(p => p.handCount === 0);
+
   // 将派生状态同步推送至 3D 物理牌池与中央罗盘
   const descriptors = useMemo(
     () =>
       shuffling ? [] : trackerRef.current.buildDescriptors({
         state,
+        cut,
         interaction,
         ting,
         chickenRules: settlementVisuals.chickenHighlightRules,
@@ -554,6 +582,7 @@ export default function Mahjong3DTable() {
       }),
     [
       shuffling,
+      cut,
       state,
       interaction,
       ting,
@@ -576,11 +605,6 @@ export default function Mahjong3DTable() {
         ? resolveTableSide(activeIds, state.selfPlayerId, state.currentPlayer)
         : null;
 
-    // 根据手牌张数或开局信息识别庄家方位
-    const dealerId = state.settlement?.dealer ?? null;
-    const dealerSide: TableSide | null =
-      dealerId !== null ? resolveTableSide(activeIds, state.selfPlayerId, dealerId) : null;
-
     const currentSeatName =
       state.currentPlayer !== null
         ? (isOnline
@@ -591,7 +615,9 @@ export default function Mahjong3DTable() {
         : '';
 
     const statusLabel =
-      state.phase === 'dealing'
+      rolling
+        ? '庄家掷骰'
+        : state.phase === 'dealing'
         ? '正在发牌'
         : state.exchange || state.exchangeAnimation
         ? '开局换牌'
@@ -619,6 +645,7 @@ export default function Mahjong3DTable() {
       activeSide,
       dealerSide,
       statusLabel,
+      rolling,
       seaActive:
         interaction.seaActive ||
         currentEffect?.kind === 'sea_draw' ||
@@ -628,6 +655,9 @@ export default function Mahjong3DTable() {
     });
   }, [
     descriptors,
+    dealerSide,
+    rolling,
+    tileSize,
     state.phase,
     tableInactive,
     isOnline,
@@ -645,6 +675,12 @@ export default function Mahjong3DTable() {
     interaction.seaActive,
     settlementVisuals.hasSettlement,
   ]);
+
+  // BEGIN_DEAL 已经摆好完整牌墙。只暂停展示队列，实际发牌顺序由引擎决定。
+  useEffect(() => {
+    if (tableInactive || shuffling || !rolling || !cut || dealerSide === null) return;
+    worldRef.current?.rollDie(dealerSide, cut.points, resumeDeal);
+  }, [tableInactive, shuffling, rolling, cut, dealerSide, resumeDeal]);
 
   const [configuredInitialCoins, setConfiguredInitialCoins] = useState<number>(() =>
     loadConfiguredInitialCoins(),
@@ -776,8 +812,8 @@ export default function Mahjong3DTable() {
     configuredInitialCoins,
   ]);
 
-  // 联机对局全员就绪自动开下一局时，在牌桌原地衔接 3D 洗牌码牌动画
-  useEffect(() => {
+  // 先收起上一局的实体牌，再允许新一局的快照同步到桌面。
+  useLayoutEffect(() => {
     if (!isOnline || !room) {
       prevOnlineStatusRef.current = null;
       return;
@@ -1071,29 +1107,53 @@ export default function Mahjong3DTable() {
       ? '⇄ 对家互换手牌'
       : null;
 
-  return (
-    <TableSeats.Provider value={activeIds}>
-      <div className="rz3d-stage" data-game-table="true" data-shuffling={shuffling}>
-        {/* Three.js 3D 牌桌世界容器 */}
-        <div ref={canvasHostRef} className="rz3d-canvas-host" />
+  const showDecisions =
+    !trusteeshipEnabled && !pendingAction && state.waitingForHuman &&
+    !state.exchangeAnimation && !state.exchange;
+  const hintDisabled =
+    settlementVisuals.settlementReady || !canRequestHint || !state.waitingForHuman ||
+    trusteeshipEnabled || interaction.hasBaoTingOffer || Boolean(state.exchange || state.exchangeAnimation);
+  const response =
+    showDecisions && state.promptMode === 'response' && state.pendingDiscard?.status === 'waiting'
+      ? state.pendingDiscard
+      : null;
 
-        <TableEffects
-          worldRef={worldRef}
-          activeIds={activeIds}
-          side={resolveTableSide(activeIds, state.selfPlayerId,
-            (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
-          settingsOpen={openPopup === 'settings'}
-          shuffling={shuffling}
-          dianPaoWinners={dianPaoWinners}
-          chickenVisuals={settlementVisuals}
-          activeKong={state.activeKong}
-          effect={state.gameEffects[0]}
-          selfPlayerId={state.selfPlayerId}
-          onComplete={dismissGameEffect}
-          onBusyChange={handleEffectBusyChange}
-          onCoinDeltas={setLiveCoinDeltas}
-        />
+  function exchangePrompt() {
+    if (!exchangeRules) return '';
+    if (exchangeLocked) return '已提交换牌，等待其他玩家…';
+    if (exchangeRules.mode === 'free') {
+      return paper ? `最多换 ${exchangeRules.maxCount} 张` : `点击 3D 手牌选择最多 ${exchangeRules.maxCount} 张牌交换`;
+    }
+    const suit = exchangeRules.sameSuit ? '同花色' : '';
+    const progress = `${selectedExchangeCards.length}/${exchangeRules.count}`;
+    return paper
+      ? `换${suit}牌 · ${progress}`
+      : `点击 3D 手牌选择 ${exchangeRules.count} 张${suit}牌交换（已选 ${progress}）`;
+  }
 
+  function toggleDebug() {
+    closeTools();
+    closePopup();
+    if (debugSwapEnabled) setDebugReplaceIndex(null);
+    setHoveredHandCard(null);
+    setDebugSwapError(null);
+    setDebugSwapEnabled(!debugSwapEnabled);
+  }
+
+  function switchHud(next: HudStyle) {
+    setToolsOpen(false);
+    setSeatsExpanded(false);
+    setHudStyle(next);
+    try {
+      localStorage.setItem(HUD_STYLE_KEY, next);
+    } catch {
+      // 禁用本地存储时仍可在当前页面切换。
+    }
+  }
+
+  function renderClassicHud() {
+    return (
+      <>
         {/* 顶部工具与 3D 机位控制栏 */}
         <header className="rz3d-topbar">
           {toolsExpanded && <div className="rz3d-tools-backdrop" aria-hidden="true" onClick={closeTools} />}
@@ -1172,16 +1232,7 @@ export default function Mahjong3DTable() {
                       ? '单机调试：将手牌与牌墙中的牌交换'
                       : '只可在自己的出牌阶段使用'
                   }
-                  onClick={() => {
-                    closeTools();
-                    setDebugSwapEnabled((cur) => {
-                      const next = !cur;
-                      if (next) setDebugWallCards(getDebugWallCards());
-                      else setDebugReplaceIndex(null);
-                      setDebugSwapError(null);
-                      return next;
-                    });
-                  }}
+                  onClick={toggleDebug}
                 >
                   搓牌
                 </TableTool>
@@ -1212,12 +1263,6 @@ export default function Mahjong3DTable() {
                   open={openPopup === 'snapshot'}
                 />
               </div>
-
-              <LogPanel
-                entries={state.logEntries}
-                expanded={openPopup === 'log'}
-                onToggle={() => togglePopup('log')}
-              />
 
               <TableTool as="label">
                 <span>牌面</span>
@@ -1262,7 +1307,7 @@ export default function Mahjong3DTable() {
               <>
                 {sideLabel && <span className="rz3d-seat-side-tag">{sideLabel}</span>}
                 <span className="rz3d-seat-name">{label}</span>
-                {state.settlement?.dealer === p.id && (
+                {dealerId === p.id && (
                   <span className="rz3d-mini-seal rz3d-seal-dealer">庄</span>
                 )}
                 {p.isBaoTing && (
@@ -1390,6 +1435,110 @@ export default function Mahjong3DTable() {
           );
         })()}
 
+        {/* 听牌浮窗与右下角「听 N」徽章 */}
+        <div className="rz3d-ting-slot">
+          {(ting.currentTingHint || ting.hoveredTingHint) && (
+            <TingStatusHint
+              hint={ting.currentTingHint}
+              hoverHint={!debugSwapEnabled && openPopup === null ? ting.hoveredTingHint : undefined}
+              hoverLabel={
+                hoveredHandCard ? `打出${cardName(hoveredHandCard)}后听牌` : undefined
+              }
+              open={openPopup === 'ting'}
+              onToggle={() => togglePopup('ting')}
+            />
+          )}
+        </div>
+
+        {/* 右下角总得分账本入口 + AI 提示气泡与托管停靠坞 */}
+        <div className="rz3d-bottom-right-dock">
+          <button
+            type="button"
+            className="rz3d-ledger-pill"
+            onClick={() => togglePopup('score')}
+            aria-label={`查看总得分，累计${signedScore(cumulativeSelfScore)}，已记录${scoreLedger.games.length}局`}
+          >
+            <span>总得分</span>
+            <b>{signedScore(cumulativeSelfScore)}</b>
+          </button>
+
+          <AIDecisionDock
+            hint={aiHint}
+            hintDisabled={hintDisabled}
+            onRequestHint={() => requestAIHint()}
+            trusteeshipEnabled={trusteeshipEnabled}
+            trusteeshipThinking={trusteeshipThinking}
+            onToggleTrusteeship={() => setTrusteeshipEnabled(!trusteeshipEnabled)}
+          />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <TableSeats.Provider value={activeIds}>
+      <div className={paper ? 'rz3d-stage ink-layout' : 'rz3d-stage'}
+        data-hud={hudStyle} data-game-table="true" data-shuffling={shuffling}>
+        {/* Three.js 3D 牌桌世界容器 */}
+        <div ref={canvasHostRef} className="rz3d-canvas-host" />
+
+        <TableEffects
+          worldRef={worldRef}
+          activeIds={activeIds}
+          side={resolveTableSide(activeIds, state.selfPlayerId,
+            (state.gameEffects[0] ?? state.activeKong)?.player ?? state.selfPlayerId)}
+          settingsContent={openPopup === 'settings' && (
+            <label>
+              牌桌界面
+              <select aria-label="牌桌界面" value={hudStyle}
+                onChange={(e) => switchHud(e.target.value as HudStyle)}>
+                <option value="paper">宣纸 · 新版</option>
+                <option value="classic">经典 · 旧版</option>
+              </select>
+            </label>
+          )}
+          shuffling={shuffling}
+          dianPaoWinners={dianPaoWinners}
+          chickenVisuals={settlementVisuals}
+          activeKong={state.activeKong}
+          effect={state.gameEffects[0]}
+          selfPlayerId={state.selfPlayerId}
+          onComplete={dismissGameEffect}
+          onBusyChange={handleEffectBusyChange}
+          onCoinDeltas={setLiveCoinDeltas}
+        />
+
+        {paper ? (
+          <PaperHud
+            session={session}
+            seats={seatBySide}
+            modeTitle={modeTitle}
+            coins={displayedCoins}
+            score={signedScore(cumulativeSelfScore)}
+            ready={settlementVisuals.settlementReady}
+            shuffling={shuffling}
+            ting={ting}
+            hoveredHandCard={hoveredHandCard}
+            hintDisabled={hintDisabled}
+            cameraMode={cameraMode}
+            setCameraMode={setCameraMode}
+            tileSize={tileSize}
+            setTileSize={setTileSize}
+            canDebugSwap={interaction.canDebugSwap}
+            debugSwapEnabled={debugSwapEnabled}
+            toggleDebug={toggleDebug}
+            popup={openPopup}
+            open={setOpenPopup}
+            setGuideTrigger={setGuideTrigger}
+          />
+        ) : renderClassicHud()}
+
+        {cut && state.phase === 'dealing' && !rolling && (
+          <div className="rz3d-cut-caption" role="status">
+            <b>{cut.points} 点</b> 庄家{cut.relative}开墙 · 留 {cut.points} 墩
+          </div>
+        )}
+
         {/* 桌面中央过场提示、联机状态告警 & 结算回看牌桌切换按钮 */}
         <div className="rz3d-center-banner">
           {isOnline && !online.lobby.connected && (
@@ -1456,15 +1605,20 @@ export default function Mahjong3DTable() {
         </div>
 
         {/* 底部交互操作浮层：开局换牌栏 / 搓牌快捷条 / 碰杠胡报听 ActionBar */}
-        <div className="rz3d-action-zone">
+        <div className={paper ? 'rz3d-action-zone ink-actions ' + shell.theme : 'rz3d-action-zone'}>
+          {paper && response && (
+            <span className="from">
+              {['本家', '下家', '对家', '上家'][resolveTableSide(activeIds, state.selfPlayerId, response.playerId)]}打出
+              <Tile card={response.card} />
+            </span>
+          )}
+          {paper && showDecisions && !debugSwapEnabled && !response && (
+            <span className="turn-prompt">{interaction.turnPrompt}</span>
+          )}
           {exchangeRules && !state.exchangeAnimation && (
             <section className="rz3d-exchange-bar" aria-label="开局换牌">
               <div className="rz3d-exchange-hint">
-                {exchangeLocked
-                  ? '已提交换牌，等待其他玩家…'
-                  : exchangeRules.mode === 'equal'
-                  ? `点击 3D 手牌选择 ${exchangeRules.count} 张${exchangeRules.sameSuit ? '同花色' : ''}牌交换（已选 ${selectedExchangeCards.length}/${exchangeRules.count}）`
-                  : `点击 3D 手牌选择最多 ${exchangeRules.maxCount} 张牌交换`}
+                {exchangePrompt()}
                 {exchangeError || (isOnline ? online.lobby.error : '')
                   ? ` · ${exchangeError || online.lobby.error}`
                   : ''}
@@ -1513,40 +1667,16 @@ export default function Mahjong3DTable() {
             </section>
           )}
 
-          {debugSwapEnabled && interaction.canDebugSwap && selfHand.length > 0 && (
-            <div className="rz3d-debug-strip" role="region" aria-label="搓牌选牌条">
-              <span className="rz3d-debug-strip-title">
-                单机搓牌已开启：点击要与牌墙对调的手牌
-              </span>
-              <div className="rz3d-debug-cards">
-                {selfHand.map((card, idx) => (
-                  <button
-                    key={`${cardKey(card)}-${idx}`}
-                    type="button"
-                    className="rz3d-debug-chip"
-                    onClick={() => {
-                      setDebugReplaceIndex(idx);
-                      setDebugWallCards(getDebugWallCards());
-                      setDebugSwapError(null);
-                      setOpenPopup('debug');
-                    }}
-                  >
-                    替·{cardName(card)}
-                  </button>
-                ))}
-              </div>
+          {debugSwapEnabled && interaction.canDebugSwap && (
+            <div className="rz3d-debug-strip" role="region" aria-label="单机搓牌">
+              <span className="rz3d-debug-strip-title">点击手牌替换</span>
+              <button className="rz3d-btn" onClick={toggleDebug}>结束搓牌</button>
             </div>
           )}
 
           <ActionBar
             availableActions={state.availableActions}
-            waitingForHuman={
-              !trusteeshipEnabled &&
-              !pendingAction &&
-              state.waitingForHuman &&
-              !state.exchangeAnimation &&
-              !state.exchange
-            }
+            waitingForHuman={showDecisions && !debugSwapEnabled}
             promptMode={state.promptMode}
             aiHint={aiHint}
             onAction={submitAction}
@@ -1560,81 +1690,37 @@ export default function Mahjong3DTable() {
           />
         </div>
 
-        {/* 听牌浮窗与右下角「听 N」徽章 */}
-        <div className="rz3d-ting-slot">
-          {(ting.currentTingHint || ting.hoveredTingHint) && (
-            <TingStatusHint
-              hint={ting.currentTingHint}
-              hoverHint={openPopup === null ? ting.hoveredTingHint : undefined}
-              hoverLabel={
-                hoveredHandCard ? `打出${cardName(hoveredHandCard)}后听牌` : undefined
-              }
-              open={openPopup === 'ting'}
-              onToggle={() => togglePopup('ting')}
-            />
-          )}
-        </div>
-
-        {/* 右下角总得分账本入口 + AI 提示气泡与托管停靠坞 */}
-        <div className="rz3d-bottom-right-dock">
-          <button
-            type="button"
-            className="rz3d-ledger-pill"
-            onClick={() => togglePopup('score')}
-            aria-label={`查看总得分，累计${signedScore(cumulativeSelfScore)}，已记录${scoreLedger.games.length}局`}
-          >
-            <span>总得分</span>
-            <b>{signedScore(cumulativeSelfScore)}</b>
-          </button>
-
-          <AIDecisionDock
-            hint={aiHint}
-            hintDisabled={
-              settlementVisuals.settlementReady ||
-              !canRequestHint ||
-              !state.waitingForHuman ||
-              trusteeshipEnabled ||
-              interaction.hasBaoTingOffer ||
-              Boolean(state.exchange) ||
-              Boolean(state.exchangeAnimation)
-            }
-            onRequestHint={() => requestAIHint()}
-            trusteeshipEnabled={trusteeshipEnabled}
-            trusteeshipThinking={trusteeshipThinking}
-            onToggleTrusteeship={() => setTrusteeshipEnabled(!trusteeshipEnabled)}
-          />
-        </div>
-
         {/* 单机搓牌牌墙选牌器弹窗 */}
         {openPopup === 'debug' &&
           debugSwapEnabled &&
           debugReplaceIndex !== null &&
           selfHand[debugReplaceIndex] && (
-            <DebugTilePicker
-              replacedCard={selfHand[debugReplaceIndex]}
-              wallCards={debugWallCards}
-              error={debugSwapError}
-              onClose={closePopup}
-              onSelect={(targetCard) => {
-                const handCard = selfHand[debugReplaceIndex];
-                if (!handCard) return;
-                const res = debugSwapCard(
-                  handCard,
-                  targetCard,
-                  debugReplaceIndex,
-                  debugReplaceIndex === state.lastDrawnIndex,
-                );
-                if (!res.accepted) {
-                  setDebugSwapError(res.message ?? '当前无法完成搓牌');
-                  setDebugWallCards(getDebugWallCards());
-                  return;
-                }
-                setDebugWallCards(getDebugWallCards());
-                setDebugReplaceIndex(null);
-                setDebugSwapError(null);
-                closePopup();
-              }}
-            />
+            <div className={shell.theme + ' paper-picker'}>
+              <DebugTilePicker
+                replacedCard={selfHand[debugReplaceIndex]}
+                wallCards={debugWallCards}
+                error={debugSwapError}
+                onClose={closePopup}
+                onSelect={(targetCard) => {
+                  const handCard = selfHand[debugReplaceIndex];
+                  if (!handCard) return;
+                  const res = debugSwapCard(
+                    handCard,
+                    targetCard,
+                    debugReplaceIndex,
+                    debugReplaceIndex === state.lastDrawnIndex,
+                  );
+                  if (!res.accepted) {
+                    setDebugSwapError(res.message ?? '当前无法完成搓牌');
+                    setDebugWallCards(getDebugWallCards());
+                    return;
+                  }
+                  setDebugReplaceIndex(null);
+                  setDebugSwapError(null);
+                  closePopup();
+                }}
+              />
+            </div>
           )}
 
         {/* 结算总览 + 逐家计分明细二级弹窗 */}
@@ -1664,7 +1750,7 @@ export default function Mahjong3DTable() {
                 const wall = trackerRef.current.fullWall(count);
                 world.shuffle(wall, !noShuffleEnabled, () => {
                   setShuffling(false);
-                  void rematchLocalGame();
+                  void rematchLocalGame(resolveNextDealerFromSettlement(state.settlement, activeIds));
                 });
               }}
               onViewTable={closePopup}

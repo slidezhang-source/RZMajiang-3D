@@ -102,16 +102,20 @@ function mountainRange(root: T.Group, reveal: T.IUniform<number>) {
   }
   trees.count = count;
   root.add(trees);
-  return trees;
+  return { mountains, trees };
 }
 
 export function riverJourney(root: T.Group, p: Palette) {
   const land = group(root);
   const reveal = { value: 0 };
-  const trees = mountainRange(land, reveal);
+  const { mountains, trees } = mountainRange(land, reveal);
   const treeCount = trees.count;
+  const earth = mountains.material as T.MeshStandardMaterial;
+  const foliageMat = trees.material as T.MeshStandardMaterial;
+  // 树冠与山体一起淡出，避免雾里只剩悬空的树影。
+  foliageMat.transparent = true;
   const surface = new T.ShaderMaterial({
-    uniforms: { time: { value: 0 }, reveal },
+    uniforms: { time: { value: 0 }, reveal, fade: { value: 1 } },
     transparent: true,
     vertexShader: `
       varying vec3 pt;
@@ -124,7 +128,7 @@ export function riverJourney(root: T.Group, p: Palette) {
     fragmentShader: `
       varying vec3 pt;
       ${tableReveal}
-      uniform float time;
+      uniform float time, fade;
       void main(){
         vec2 q=pt.xz;
         float sea=smoothstep(9.,28.,-q.y);
@@ -137,7 +141,7 @@ export function riverJourney(root: T.Group, p: Palette) {
         float light=smoothstep(.77,1.46,ripple);
         c+=vec3(1.,.65,.25)*path*(.3+light*1.4)+vec3(.065,.093,.121)*light;
         c=mix(c,vec3(1.,.804,.587),smoothstep(12.,41.,depth));
-        gl_FragColor=vec4(c,deskCoverage(q)*(1.-smoothstep(35.,48.,depth)));
+        gl_FragColor=vec4(c,deskCoverage(q)*(1.-smoothstep(35.,48.,depth))*fade);
         #include <colorspace_fragment>
       }`,
   });
@@ -183,10 +187,18 @@ export function riverJourney(root: T.Group, p: Palette) {
     surface.uniforms.time.value = t;
     reveal.value = fade;
     const lift = smooth(fade, 0.69, 1);
+    // 天胡升空时先把山河整体融进暖雾，再让云海与宫阙升起，
+    // 这样山脊不会在云层里露出硬边，也不会与宫阙的平台相交。
+    const vanish = smooth(ascent, 0.2, 0.32);
+    const keep = 1 - vanish;
+    land.visible = keep > 0;
+    surface.uniforms.fade.value = keep;
     land.scale.y = 0.003 + 0.997 * lift;
     const foliage = smooth(fade, 0.81, 1);
-    trees.visible = foliage > 0;
+    trees.visible = foliage > 0 && keep > 0;
     trees.count = Math.floor(treeCount * foliage);
+    earth.opacity = keep;
+    foliageMat.opacity = keep;
     sun.scale.setScalar(foliage * (1 - smooth(ascent, 0, 0.24)));
     const sail = foliage * (1 - smooth(ascent, 0.02, 0.18));
     boats.forEach((boat, i) => {

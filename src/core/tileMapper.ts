@@ -1,3 +1,4 @@
+import { wallStacks, type WallCut } from './roundOpening';
 import { cardEq, cardKey, cardSort, type Card } from '@engine/types/card';
 import type { PlayerId } from '@engine/types/game';
 import type { UIState } from '@rz-client/state/gameReducer';
@@ -50,6 +51,7 @@ export class TileIdentityTracker {
 
   buildDescriptors(params: {
     state: UIState;
+    cut?: WallCut;
     interaction: InteractionDerived;
     ting: TingAnalysisDerived;
     chickenRules: ChickenHighlightRules | null;
@@ -325,6 +327,8 @@ export class TileIdentityTracker {
                 canPlay: canToggle,
                 mode: 'exchange',
               };
+            } else if (debugSwapEnabled && interaction.canDebugSwap) {
+              interactionMeta = { handIndex: i, card, canPlay: true, mode: 'debug' };
             } else {
               const discardAct = interaction.legalDiscards.find((a) => cardEq(a.card, card));
               const baoTingAct = interaction.baoTingActions.find((a) => cardEq(a.card, card));
@@ -537,7 +541,9 @@ export class TileIdentityTracker {
     // --- 4. 四边双层 3D 牌墙 ---
     const totalDeckSize = (state.gameRules?.allowedSuits.length ?? 3) * 36;
     const wallCount = Math.max(0, Math.min(totalDeckSize, state.wallRemaining));
-    drafts.push(...this.wallDrafts(totalDeckSize, wallCount, interaction.seaActive));
+    const tailDraws = state.wallTailDraws ??
+      state.players.reduce((count, p) => count + p.gangEntries.length, 0);
+    drafts.push(...this.wallDrafts(totalDeckSize, wallCount, interaction.seaActive, tailDraws, params.cut));
     return this.assignUids(drafts);
   }
 
@@ -545,37 +551,29 @@ export class TileIdentityTracker {
     return this.assignUids(this.wallDrafts(count, count, false));
   }
 
-  private wallDrafts(totalDeckSize: number, wallCount: number, seaActive: boolean) {
+  private wallDrafts(total: number, count: number, sea: boolean, tailDraws = 0, cut?: WallCut) {
     const drafts: LogicalTileDraft[] = [];
-    const totalStacks = Math.ceil(totalDeckSize / 2);
-    const sideOrder = [0, 2, 1, 3];
-
-    let remainingToPlace = wallCount;
-    for (let s = 0; s < 4 && remainingToPlace > 0; s++) {
-      const wallSide = s as TableSide;
-      // 多出的墩先分给相对两边，避免末边偏短或偏离中心。
-      const stacksPerSide = Math.floor(totalStacks / 4) + Number(sideOrder[s] < totalStacks % 4);
-      for (let col = 0; col < stacksPerSide && remainingToPlace > 0; col++) {
-        for (let layer = 0; layer < 2 && remainingToPlace > 0; layer++) {
-          drafts.push({
-            matchSig: `wall-${wallSide}-${col}-${layer}`,
-            visible: true,
-            card: null,
-            faceDown: true,
-            zone: 'wall',
-            side: wallSide,
-            playerId: null,
-            slotIndex: col,
-            subIndex: layer,
-            groupTotal: stacksPerSide,
-            highlight:
-              seaActive && remainingToPlace <= 4 ? 'recommended' : 'none',
-          });
-          remainingToPlace -= 1;
-        }
+    const stacks = wallStacks(total, cut);
+    // 两端都先摸上层。分别计算每墩还剩几张，避免从尾端补牌后上层悬空。
+    const first = Math.min(tailDraws, total - count);
+    const end = first + count;
+    for (let i = Math.floor(first / 2); i * 2 < end; i++) {
+      const stack = stacks[i];
+      const height = Math.min(end, i * 2 + 2) - Math.max(first, i * 2);
+      for (let layer = 0; layer < height; layer++) {
+        drafts.push({
+          ...stack,
+          matchSig: `wall-${stack.side}-${stack.slotIndex}-${layer}`,
+          visible: true,
+          card: null,
+          faceDown: true,
+          zone: 'wall',
+          playerId: null,
+          subIndex: layer,
+          highlight: sea && count - drafts.length <= 4 ? 'recommended' : 'none',
+        });
       }
     }
-
     return drafts;
   }
 

@@ -74,7 +74,7 @@ export function useTableSession() {
   );
   const isOnline = gameMode === 'online';
 
-  const local = useGameEngine();
+  const local = useGameEngine({ pauseBeforeDeal: true });
   const online = useOnlineRoomGame(isOnline);
 
   const state = isOnline ? online.state : local.state;

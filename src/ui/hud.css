@@ -509,28 +509,6 @@
   color: #d6ba7e;
 }
 
-.rz3d-debug-cards {
-  display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.rz3d-debug-chip {
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: rgba(23, 60, 54, 0.95);
-  border: 1px solid rgba(214, 186, 126, 0.3);
-  color: #f4eddb;
-  cursor: pointer;
-}
-
-.rz3d-debug-chip:hover {
-  border-color: #f5dfab;
-  color: #f5dfab;
-}
-
 /* 右下角听牌徽章与总得分/AI 决策辅助停靠坞 */
 .rz3d-ting-slot {
   position: fixed;
@@ -669,8 +647,7 @@
   .rz3d-topbar-right > [data-table-popup] > button { width: 100%; }
 
   .rz3d-topbar-right > [data-table-popup]:has(> button[aria-expanded="true"]) { grid-column: 1 / -1; }
-  .rz3d-topbar-right [aria-label="决策快照列表"],
-  .rz3d-topbar-right [aria-label="操作记录列表"] {
+  .rz3d-topbar-right [aria-label="决策快照列表"] {
     position: static;
     width: 100%;
     max-width: 100%;
@@ -714,7 +691,7 @@
 @media (max-width: 700px) {
   .rz3d-center-banner:has(.rz3d-view-settlement-btn) { bottom: 65px; }
 }
-.rz3d-stage[data-shuffling="true"] > :not(.rz3d-canvas-host) { display: none; }
+.rz3d-stage[data-shuffling="true"] > :not(.rz3d-canvas-host, .live-ink) { display: none; }
 
 .rz3d-effect-settings {
   margin: 12px 0;
@@ -1069,4 +1046,24 @@
 .rz3d-btn-danger:hover:not(:disabled) {
   background: rgba(185, 28, 28, 0.95);
   border-color: rgba(252, 165, 165, 0.7);
+}
+
+.rz3d-cut-caption {
+  position: absolute;
+  top: 55%;
+  left: 50%;
+  z-index: 4;
+  transform: translateX(-50%);
+  pointer-events: none;
+  padding: 6px 22px;
+  background: linear-gradient(90deg, transparent, #102f29ed 12% 88%, transparent);
+  font: 600 clamp(12px, 1.8vh, 16px) 'Songti SC', serif;
+  color: #fff1d1;
+  white-space: nowrap;
+  animation: rz3d-wall-cut 1.65s both;
+}
+.rz3d-cut-caption b { color: #ffcf71; margin-right: .5em; }
+@keyframes rz3d-wall-cut {
+  0%, 100% { opacity: 0; }
+  12%, 78% { opacity: 1; }
 }

@@ -169,7 +169,8 @@ export function heavenClouds(root: T.Group) {
     update(seconds: number, ascent: number) {
       uniforms.time.value = seconds;
       uniforms.light.value = smooth(ascent, 0.56, 0.93);
-      uniforms.coverage.value = smooth(ascent, 0.04, 0.46);
+      // 等山河先融进暖雾（见 river.ts），云海再铺开，避免山脊穿进云层。
+      uniforms.coverage.value = smooth(ascent, 0.29, 0.4);
       glory.visible = veil.visible = uniforms.coverage.value > 0;
     },
     dispose() {

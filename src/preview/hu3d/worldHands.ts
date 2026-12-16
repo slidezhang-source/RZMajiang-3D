@@ -93,8 +93,12 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     const enter = smooth(seconds, 0, 1.46);
     const leave = river ? 1 - smooth(t, 0.852, 0.923) : 1 - smooth(t, 0.87, 1);
     const mist = river ? smooth(t, 0.872, 0.936) * (1 - smooth(t, 0.957, 1)) : 0;
-    haze.visible = mist > 0;
-    haze.material.opacity = mist;
+    const ascent = skyHand ? smooth(seconds, 1.15, 6.93) : 0;
+    // 天胡升空时先用暖色云幕盖住山河散去的瞬间，再放云海与宫阙露出。
+    const curtain = skyHand ? smooth(ascent, 0.15, 0.27) * (1 - smooth(ascent, 0.32, 0.44)) : 0;
+    const veil = Math.max(mist, curtain);
+    haze.visible = veil > 0;
+    haze.material.opacity = veil;
     reveal = local ? 0 : river ? (t < 0.946 ? enter : 0) : enter * leave;
     sky.visible = reveal > 0;
     valley.visible = river && reveal > 0;
@@ -130,7 +134,6 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     // 在原机位铺满桌面。天胡固定水平位置向上升，地胡沿河推进。
     let move = smooth(seconds, 1.13, river ? 2.37 : 2.24) * (river ? 1 : leave);
     const framing = Math.max(1, 1.28 / camera.aspect);
-    const ascent = skyHand ? smooth(seconds, 1.15, 6.93) : 0;
     const u = sky.material.uniforms;
     u.fade.value = smooth(reveal, 0.68, 1);
     fogDensity = 0;
@@ -162,7 +165,7 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
           camera.position.z - distance,
         );
         heaven.update(seconds, ascent);
-        valley.visible = valley.visible && ascent < 0.92;
+        valley.visible = valley.visible && ascent < 0.32;
       } else {
         const progress = smooth(seconds, 1.12, 5.65);
         const z = 10.2 - 34.9 * progress;

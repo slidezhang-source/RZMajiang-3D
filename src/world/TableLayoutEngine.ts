@@ -57,13 +57,14 @@ export function computeTileTarget(
 
     case 'hand': {
       const isSelf = desc.side === 0;
-      const handScale = isSelf && tileSize === 'large' ? 1.09 : 1.0;
+      const handScale = isSelf && tileSize === 'large' ? 1.20 : 1.0;
       scale.setScalar(handScale);
 
       const step = (TILE_W + gap) * handScale;
       const drawnExtra = desc.hasDrawnGap ? 0.28 * handScale : 0;
       // 以 13 张手牌的中心槽为原点。摸牌占右侧新槽，碰杠腾出的空间留给副露。
-      const centerSlot = 6;
+      // 大号手牌略向左移，为最右的摸牌、金币和副露留空。
+      const centerSlot = handScale > 1 ? 6.45 : 6;
       const x = (desc.slotIndex - centerSlot) * step + drawnExtra;
       const baseZ = isSelf ? SELF_HAND_RADIUS : OPPONENT_HAND_RADIUS;
 
