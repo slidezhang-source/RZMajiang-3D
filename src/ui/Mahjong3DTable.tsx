@@ -199,7 +199,7 @@ export default function Mahjong3DTable() {
     noShuffleEnabled,
     setNoShuffleEnabled,
     startNewGame,
-    resumeDeal,
+    resumeDeal: resumeLocalDeal,
     rematchLocalGame,
     returnToStart,
   } = local;
@@ -564,11 +564,14 @@ export default function Mahjong3DTable() {
     worldRef.current?.setTileSize(tileSize);
   }, [tileSize]);
 
-  const dealerId = state.settlement?.dealer ?? state.opening?.dealer ?? state.snapshots.at(-1)?.dealer;
+  const onlineRound = isOnline ? online.round : undefined;
+  const resumeDeal = isOnline ? online.resumeDeal : resumeLocalDeal;
+  const dealerId = state.settlement?.dealer ?? onlineRound?.dealer ?? state.opening?.dealer ?? state.snapshots.at(-1)?.dealer;
   const dealerSide = dealerId === undefined ? null :
     resolveTableSide(state.players.map(p => p.id), state.selfPlayerId, dealerId);
-  const cut = useMemo(() => state.opening && dealerSide !== null
-    ? wallCut(dealerSide, rollPoints(state.opening.seed)) : undefined, [dealerSide, state.opening]);
+  const points = onlineRound?.points ?? (state.opening && rollPoints(state.opening.seed));
+  const cut = useMemo(() => points !== undefined && dealerSide !== null
+    ? wallCut(dealerSide, points) : undefined, [dealerSide, points]);
   const rolling = state.phase === 'dealing' && state.players.every(p => p.handCount === 0);
 
   // 将派生状态同步推送至 3D 物理牌池与中央罗盘
@@ -623,7 +626,7 @@ export default function Mahjong3DTable() {
       rolling
         ? '庄家掷骰'
         : state.phase === 'dealing'
-        ? '正在发牌'
+        ? (isOnline && online.dealComplete ? '等待其他玩家' : '正在发牌')
         : state.exchange || state.exchangeAnimation
         ? '开局换牌'
         : settlementVisuals.hasSettlement
@@ -664,6 +667,7 @@ export default function Mahjong3DTable() {
     rolling,
     tileSize,
     state.phase,
+    online.dealComplete,
     tableInactive,
     isOnline,
     room?.seats,
@@ -686,6 +690,28 @@ export default function Mahjong3DTable() {
     if (tableInactive || shuffling || !rolling || !cut || dealerSide === null) return;
     worldRef.current?.rollDie(dealerSide, cut.points, resumeDeal);
   }, [tableInactive, shuffling, rolling, cut, dealerSide, resumeDeal]);
+
+  // 等最后一批手牌落定，再通知服务端开放换牌/出牌。
+  useEffect(() => {
+    if (!isOnline || tableInactive || shuffling || !online.dealComplete || tilesFlying) return;
+    const timer = setTimeout(() => {
+      if (!worldRef.current?.isTileAnimationActive()) online.acknowledgeDeal();
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [isOnline, tableInactive, shuffling, online.dealComplete, tilesFlying, online.acknowledgeDeal]);
+
+  // 后台挂起期间房间可能已超时开局，丢弃未完成的本地演出。
+  const openingId = onlineRound?.steps ? onlineRound.id : undefined;
+  useLayoutEffect(() => {
+    if (!openingId) return;
+    setHoveredHandCard(null);
+    pendingActionRef.current = null;
+    setPendingAction(null);
+    return () => {
+      worldRef.current?.cancelOpening();
+      setShuffling(false);
+    };
+  }, [openingId]);
 
   const [configuredInitialCoins, setConfiguredInitialCoins] = useState<number>(() =>
     loadConfiguredInitialCoins(),
@@ -1595,6 +1621,10 @@ export default function Mahjong3DTable() {
 
         {/* 桌面中央过场提示、联机状态告警 & 结算回看牌桌切换按钮 */}
         <div className="rz3d-center-banner">
+          {session.soundBlocked && (
+            <button type="button" className="rz3d-status-chip" style={{ pointerEvents: 'auto' }}
+              onClick={session.unlockSound}>点击恢复声音</button>
+          )}
           {isOnline && !online.lobby.connected && (
             <div className="rz3d-status-chip rz3d-status-warn" role="status">
               {online.lobby.reconnecting ? '正在重连房间…' : '联机连接已断开'}

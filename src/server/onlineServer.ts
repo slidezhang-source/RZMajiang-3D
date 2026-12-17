@@ -1,3 +1,4 @@
+import { isOpening, openingReady } from './roundGate';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -65,6 +66,7 @@ const EXTENDED_COMMANDS = [
   'continue_series',
   'end_series',
   'set_seat_voice',
+  'opening_ready',
 ] as const;
 
 export function createOnlineServer(
@@ -250,7 +252,11 @@ export function createOnlineServer(
       case 'set_seat_voice':
         setRoomSeatVoice(room, playerId, (command.payload as { voicePack?: unknown })?.voicePack);
         break;
+      case 'opening_ready':
+        openingReady(room, playerId, (command.payload as { roundId?: unknown })?.roundId);
+        break;
       case 'submit_action':
+        if (isOpening(room)) throw new Error('开局动画尚未完成');
         room.submitAction(playerId, command.commandId, command.payload as SubmitActionPayload);
         break;
       case 'request_sync':

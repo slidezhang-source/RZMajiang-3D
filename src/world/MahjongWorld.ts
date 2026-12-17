@@ -437,8 +437,6 @@ export class MahjongWorld {
   private bindEvents(): void {
     const dom = this.renderer.domElement;
 
-    window.addEventListener('pointerdown', this.audio.unlock, { passive: true });
-    window.addEventListener('keydown', this.audio.unlock, { passive: true });
     window.addEventListener('resize', this.onResize);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.controls.addEventListener('change', this.requestFrame);
@@ -921,6 +919,19 @@ export class MahjongWorld {
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
   }
 
+  cancelOpening(): void {
+    this.die.cancel();
+    if (this.machineActive) {
+      this.stopMachineSound?.();
+      this.stopMachineSound = undefined;
+      this.machineActive = false;
+      this.tableEnv.endMachineShuffle();
+      this.tilePool.cancelShuffle();
+      this.controls.enabled = this.cameraMode === 'free';
+    }
+    this.notifyTileFlight();
+  }
+
   rollDie(dealer: TableSide, points: number, done: () => void): void {
     this.die.start(dealer, points, done, this.tilePool.wallHead);
     this.notifyTileFlight();
@@ -1157,8 +1168,6 @@ export class MahjongWorld {
   dispose(): void {
     this.disposed = true;
     this.stopFrames();
-    window.removeEventListener('pointerdown', this.audio.unlock);
-    window.removeEventListener('keydown', this.audio.unlock);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.controls.removeEventListener('change', this.requestFrame);
     window.removeEventListener('resize', this.onResize);
@@ -1178,7 +1187,6 @@ export class MahjongWorld {
     this.controls.dispose();
     this.paperTexture.dispose();
     this.renderer.dispose();
-    this.audio.dispose();
     this.renderer.domElement.remove();
   }
 }

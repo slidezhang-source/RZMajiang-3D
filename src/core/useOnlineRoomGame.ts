@@ -1,3 +1,4 @@
+import { dealingView, type OnlineRound } from './onlineOpening';
 import { createSeededRandom } from '@engine/core/table';
 import type { Action } from '@engine/types/action';
 import type { OpeningExchangeRules } from '@engine/config/exchange';
@@ -18,7 +19,7 @@ import type {
 import { settlementEffects, winningEffects } from '@rz-client/components/settlementEffects';
 import { OnlineGameClient } from '@rz-client/online/OnlineGameClient';
 import { createInitialState, gameReducer, type GameEffect, type UIState } from '@rz-client/state/gameReducer';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { loadSelfVoicePack, type SeatVoicesMap, type VoicePackId } from './voicePacks';
 
 const RESUME_STORAGE_KEY = 'rzmajiang-online-resume';
@@ -73,6 +74,10 @@ function clearResumeBinding(): void {
  */
 export function useOnlineRoomGame(enabled = true): {
   state: UIState;
+  round?: OnlineRound;
+  resumeDeal: () => void;
+  dealComplete: boolean;
+  acknowledgeDeal: () => void;
   lobby: OnlineLobbyState;
   createRoom: (nickname: string, initialCoins?: number, roundLimit?: number) => Promise<void>;
   joinRoom: (roomCode: string, nickname: string) => Promise<void>;
@@ -96,7 +101,12 @@ export function useOnlineRoomGame(enabled = true): {
   dismissGameEffect: (id: number) => void;
   leaveRoom: () => void;
 } {
-  const [state, dispatch] = useReducer(gameReducer, undefined, () => createInitialState());
+  const [snapshot, dispatch] = useReducer(gameReducer, undefined, () => createInitialState());
+  const [round, setRound] = useState<OnlineRound>();
+  const roundId = useRef<string>();
+  const [completed, setCompleted] = useState(0);
+  const state = useMemo(() => round?.steps ? dealingView(snapshot, round, completed) : snapshot,
+    [snapshot, round, completed]);
   const [lobby, setLobby] = useState<OnlineLobbyState>({
     connected: false,
     reconnecting: false,
@@ -110,6 +120,35 @@ export function useOnlineRoomGame(enabled = true): {
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const intentionallyClosedRef = useRef(false);
   const effectIdRef = useRef(0);
+
+  const resetRound = useCallback(() => {
+    decisionIdRef.current = null;
+    roundId.current = undefined;
+    setRound(undefined);
+    setCompleted(0);
+    dispatch({ type: 'RESET' });
+  }, []);
+
+  const openingId = round?.steps ? round.id : undefined;
+  const resumeDeal = useCallback(() => {
+    if (openingId && roundId.current === openingId) setCompleted(1);
+  }, [openingId]);
+  const stepCount = round?.steps?.length ?? 0;
+  useEffect(() => {
+    if (!completed || completed >= stepCount) return;
+    const timer = setTimeout(() => setCompleted(n => n + 1), 110);
+    return () => clearTimeout(timer);
+  }, [completed, stepCount, round?.id]);
+
+  const acknowledgeDeal = useCallback(() => {
+    const binding = bindingRef.current;
+    if (!binding || !round?.steps || roundId.current !== round.id || !lobby.connected) return;
+    try {
+      clientRef.current?.send('opening_ready' as ClientCommandType, { roundId: round.id }, binding.roomId);
+    } catch {
+      // 断线重连后按服务端快照重新确认，未恢复时由房间超时推进。
+    }
+  }, [round, lobby.connected]);
 
   const enqueueEffect = useCallback((effect: Omit<GameEffect, 'id'>) => {
     dispatch({ type: 'SHOW_GAME_EFFECT', effect: { ...effect, id: ++effectIdRef.current } });
@@ -234,10 +273,11 @@ export function useOnlineRoomGame(enabled = true): {
           dispatch({ type: 'SETTLE', result: event.result });
           break;
         case 'game_started':
+          resetRound();
           break;
       }
     },
-    [enqueueEffect],
+    [enqueueEffect, resetRound],
   );
 
   const handleMessage = useCallback(
@@ -255,22 +295,17 @@ export function useOnlineRoomGame(enabled = true): {
         }
         case 'room_state': {
           const room = message.payload as ReceivedRoomState;
-          setLobby((current) => {
-            // 房主点击「结束对局」将房间重置回组队等待态时，清空本地结算态以便所有客户端同步回大厅
-            if (
-              current.room &&
-              current.room.status !== 'waiting' &&
-              room.status === 'waiting' &&
-              (room.scoreLedger?.games.length ?? 0) === 0
-            ) {
-              dispatch({ type: 'RESET' });
-            }
-            return { ...current, room, error: null };
-          });
+          // 整场结束后才回到大厅，普通续局由 game_started 隔离每一局。
+          if (room.status === 'waiting' && !room.scoreLedger?.games.length) resetRound();
+          setLobby(current => ({ ...current, room, error: null }));
           break;
         }
         case 'state_sync': {
-          const view = message.payload as PlayerGameView;
+          const view = message.payload as PlayerGameView & { round?: OnlineRound };
+          // 断线期间若错过 game_started，也必须隔离上一局的日志、特效与操作。
+          if (roundId.current && view.round?.id !== roundId.current) resetRound();
+          roundId.current = view.round?.id;
+          setRound(view.round);
           decisionIdRef.current = view.pendingDecision?.decisionId ?? null;
           dispatch({ type: 'ONLINE_SYNC', view });
           break;
@@ -313,7 +348,7 @@ export function useOnlineRoomGame(enabled = true): {
           break;
       }
     },
-    [handleGameEvent],
+    [handleGameEvent, resetRound],
   );
 
   const scheduleReconnect = useCallback(() => {
@@ -520,11 +555,15 @@ export function useOnlineRoomGame(enabled = true): {
     bindingRef.current = null;
     clearResumeBinding();
     setLobby({ connected: false, reconnecting: false, room: null, error: null });
-    dispatch({ type: 'RESET' });
-  }, []);
+    resetRound();
+  }, [resetRound]);
 
   return {
     state,
+    round,
+    resumeDeal,
+    dealComplete: stepCount > 0 && completed >= stepCount,
+    acknowledgeDeal,
     lobby,
     createRoom,
     joinRoom,

@@ -116,7 +116,7 @@ export function useTableSession() {
   }, [room?.seatVoices, room?.seats, online.state.selfPlayerId, selfVoicePack]);
 
   const seatVoices = isOnline ? onlineSeatVoices : localSeatVoices;
-  const { previewVoice } = useTableVoice({
+  const { previewVoice, soundBlocked, unlockSound } = useTableVoice({
     logEntries: state.logEntries,
     gameMode,
     seatVoices,
@@ -306,6 +306,8 @@ export function useTableSession() {
     selfStrategy: seat?.strategy,
     setOnlineSeatStrategy,
     seatVoices,
+    soundBlocked,
+    unlockSound,
     selfVoicePack,
     setLocalSeatVoice,
     setOnlineSelfVoice,
