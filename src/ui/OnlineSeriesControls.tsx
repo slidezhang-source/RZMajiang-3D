@@ -69,6 +69,7 @@ export function OnlineRoundLimitField({
  * 通过 Portal 在弹窗底部注入本场完成提示与「继续游戏（重选局数）/ 结束对局」操作区。
  */
 export function OnlineSeriesActionsPortal({
+  inline = false,
   roundsPlayed,
   roundLimit,
   isHost,
@@ -76,6 +77,7 @@ export function OnlineSeriesActionsPortal({
   onEnd,
   onLeaveRoom,
 }: {
+  inline?: boolean;
   roundsPlayed: number;
   roundLimit: number;
   isHost: boolean;
@@ -90,14 +92,15 @@ export function OnlineSeriesActionsPortal({
   );
 
   useLayoutEffect(() => {
+    if (inline) return;
     const dialog = document.querySelector('section[aria-labelledby="score-ledger-title"]');
     if (dialog) {
       dialog.append(slot);
     }
     return () => slot.remove();
-  }, [slot]);
+  }, [slot, inline]);
 
-  return createPortal(
+  const actions = (
     <div className="rz3d-ledger-series-footer" role="region" aria-label="本场对局已结束操作">
       <div className="rz3d-ledger-series-banner">
         <span>
@@ -159,7 +162,7 @@ export function OnlineSeriesActionsPortal({
           </>
         )}
       </div>
-    </div>,
-    slot,
+    </div>
   );
+  return inline ? actions : createPortal(actions, slot);
 }

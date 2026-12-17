@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { createServer } from 'vite';
 
-test('WebKit 触屏联机完成掷骰、开墙、发牌后才放行，刷新后能重新激活声音', async t => {
+test('WebKit 触屏联机大厅、洗牌后掷骰开墙发牌、刷新激活声音与横屏满局续玩', async t => {
   const require = createRequire(import.meta.url);
   try { require.resolve('playwright'); } catch (error) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
@@ -46,10 +46,32 @@ test('WebKit 触屏联机完成掷骰、开墙、发牌后才放行，刷新后�
     });
   });
   await page.goto(server.resolvedUrls.local[0] + '?room=123456');
-  const tap = name => page.getByRole('button', { name, exact: true }).tap({ timeout: 10000 });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const tap = name => button(name).tap({ timeout: 10000 });
+  // tap 会自动滚动，先验证按钮完整可见且中心没有被其他层遮住。
+  async function checkReachable(name) {
+    const target = button(name);
+    await target.waitFor({ timeout: 5000 });
+    assert.ok(await target.evaluate(el => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+        el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    }), name + ' 应在首屏可点击');
+  }
+  assert.equal(await page.getByLabel('房间码', { exact: true }).inputValue(), '123456');
+  await page.locator('.rz3d-preload').waitFor({ state: 'hidden' });
+  await checkReachable('创建房间');
+  await checkReachable('加入房间');
+  await page.getByRole('button', { name: /建房设置/ }).tap();
+  await tap('16局');
+  await tap('完成');
   await tap('创建房间');
   for (let n = 0; n < 3; n++) await tap('添加人机');
-  await page.locator('.rz3d-preload').waitFor({ state: 'hidden' });
+  await page.locator('.hall-seats select').nth(2).waitFor();
+  await checkReachable('开始牌局');
+  await page.getByRole('button', { name: /房间设置/ }).tap();
+  assert.equal(await page.getByLabel('自定义对局次数').inputValue(), '16');
+  await tap('完成');
   await page.evaluate(async () => {
     const { TileIdentityTracker } = await import('/src/core/tileMapper.ts');
     const build = TileIdentityTracker.prototype.buildDescriptors;
@@ -82,6 +104,7 @@ test('WebKit 触屏联机完成掷骰、开墙、发牌后才放行，刷新后�
   room.setReady(0, true);
   await page.locator('[data-shuffling="true"]').waitFor({ timeout: 5000 });
   await page.locator('.rz3d-cut-caption').waitFor({ timeout: 14000 });
+  assert.ok(!events.slice(rematchIndex).includes('opening_ready'));
   await page.waitForFunction(() => window.hand?.waiting && window.hand.interactive === 14 && window.hand.flat === 0);
   const next = events.slice(rematchIndex);
   assert.ok(next.includes('opening_ready'), next.join(','));
@@ -104,5 +127,32 @@ test('WebKit 触屏联机完成掷骰、开墙、发牌后才放行，刷新后�
   });
   await running();
   assert.equal(events.filter(e => e === 'opening_ready').length, 2);
+
+  // 构造满局房间，让长账本和续局按钮在同一张小屏上竞争高度。
+  room.clearDecisionTimer(0);
+  room.status = 'settled';
+  const meta = getRoomMetaState(room);
+  meta.roundsPlayedInSeries = meta.roundLimit;
+  for (let i = 0; i < meta.roundLimit; i++) {
+    room.ledger.games.push({ id: String(i), seed: i, playedAt: Date.now(),
+      winners: [1], paymentType: 'zimo', scores: [-1, 3, -1, -1] });
+  }
+  room.broadcastRoomState();
+  await page.getByRole('button', { name: /^总得分/ }).tap();
+  await checkReachable('继续游戏');
+  assert.match(await page.locator('.ledger-pages article').first().innerText(), /人机B自摸/);
+  assert.ok(await page.locator('.ledger-pages').evaluate(el => el.scrollHeight > el.clientHeight));
+  await tap('继续游戏');
+  await checkReachable('确认继续（16局）');
+  await page.setViewportSize({ width: 667, height: 320 });
+  await checkReachable('返回');
+  await checkReachable('确认继续（16局）');
+  await tap('返回');
+  await tap('继续游戏');
+  await tap('8局');
+  await tap('确认继续（8局）');
+  await page.locator('[data-shuffling="true"]').waitFor({ timeout: 5000 });
+  assert.ok(events.includes('continue_series'));
+  assert.equal(meta.roundLimit, 8);
   assert.deepEqual(errors, []);
 });

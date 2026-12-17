@@ -56,9 +56,12 @@ import {
   normalizeRoundLimit,
 } from './OnlineSeriesControls';
 import './hud.css';
+import { PaperLobby } from './paper/PaperLobby';
+import { PaperLedger, PaperExit } from './paper/PaperDialogs';
 import PaperHud, { type TablePopup } from './paper/PaperHud';
 import { Tile } from './paper/art';
 import shell from '@rz-client/components/dialogShell.module.css';
+import './paper/controls.css';
 
 const COIN_PRESETS = [100, 200, 500, 1000] as const;
 
@@ -951,7 +954,7 @@ export default function Mahjong3DTable() {
   ]);
 
   const preparation = !preparedWorld && (
-    <div className="rz3d-preload" role="status">
+    <div className="rz3d-preload" data-paper={paper} role="status">
       {preloadFailed ? (
         <>
           牌桌加载失败
@@ -983,6 +986,48 @@ export default function Mahjong3DTable() {
 
   // --- 联机等待大厅（创建 / 加入房间 / 席位准备 / 规则配置） ---
   if (showOnlineLobby) {
+    const host = room?.seats[room.selfPlayerId]?.isHost;
+    const configuration = (
+      <>
+        <InitialCoinsPortalField
+          value={room?.initialCoins ?? configuredInitialCoins}
+          onChange={(next) => {
+            if (!room || host) {
+              handleChangeInitialCoins(next);
+            }
+            if (room && host) {
+              online.setInitialCoins(next);
+            }
+          }}
+          variant="lobby"
+        />
+        <OnlineRoundLimitField
+          value={room?.roundLimit ?? configuredRoundLimit}
+          readOnly={Boolean(room && !host)}
+          onChange={(next) => {
+            if (!room || host) {
+              handleChangeRoundLimit(next);
+            }
+            if (room && host) {
+              online.setRoundLimit(next);
+            }
+          }}
+        />
+      </>
+    );
+    if (paper) return (
+      <>
+        {preparation}
+        <PaperLobby online={online} invite={urlRoomCode} coins={configuredInitialCoins} rounds={configuredRoundLimit}
+          onExit={() => {
+            clearCoinsOnExit();
+            if (room) leaveOnlineRoom();
+            else exitOnlineMode();
+          }}>
+          {configuration}
+        </PaperLobby>
+      </>
+    );
     return (
       <div className="rz3d-lobby-backdrop">
         {preparation}
@@ -997,30 +1042,7 @@ export default function Mahjong3DTable() {
             </button>
           </div>
         )}
-        <InitialCoinsPortalField
-          value={room?.initialCoins ?? configuredInitialCoins}
-          onChange={(next) => {
-            if (!room || seat?.isHost) {
-              handleChangeInitialCoins(next);
-            }
-            if (room && seat?.isHost) {
-              online.setInitialCoins(next);
-            }
-          }}
-          variant="lobby"
-        />
-        <OnlineRoundLimitField
-          value={room?.roundLimit ?? configuredRoundLimit}
-          readOnly={Boolean(room && !seat?.isHost)}
-          onChange={(next) => {
-            if (!room || seat?.isHost) {
-              handleChangeRoundLimit(next);
-            }
-            if (room && seat?.isHost) {
-              online.setRoundLimit(next);
-            }
-          }}
-        />
+        {configuration}
         <OnlineLobbyPanel
           lobby={online.lobby}
           onCreateRoom={(nickname) =>
@@ -1506,6 +1528,37 @@ export default function Mahjong3DTable() {
     );
   }
 
+  // 名称仅供显示，不把昵称写入引擎结算数据或回放。
+  const displayNames = roomNames?.map((name, id) => id === state.selfPlayerId ? '你' : name);
+  const seriesActions = openPopup === 'score' && seriesFinished && room && (
+    <OnlineSeriesActionsPortal inline={paper}
+      roundsPlayed={room.roundsPlayedInSeries ?? room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+      roundLimit={room.roundLimit ?? DEFAULT_ROUND_LIMIT}
+      isHost={Boolean(seat?.isHost)}
+      onContinue={(nextLimit) => {
+        setLiveCoinDeltas(null);
+        closePopup();
+        online.continueSeries(nextLimit);
+      }}
+      onEnd={() => {
+        setLiveCoinDeltas(null);
+        closePopup();
+        online.endSeries();
+      }}
+      onLeaveRoom={() => {
+        clearCoinsOnExit();
+        leaveOnlineRoom();
+      }}
+    />
+  );
+
+  const confirmExit = () => {
+    closePopup();
+    clearCoinsOnExit();
+    if (isOnline) leaveOnlineRoom();
+    else returnToStart();
+  };
+
   return (
     <TableSeats.Provider value={activeIds}>
       <div className={paper ? 'rz3d-stage ink-layout' : 'rz3d-stage'}
@@ -1812,7 +1865,7 @@ export default function Mahjong3DTable() {
           settlementVisuals.settlementReady &&
           openPopup === 'settlement' && (
             <SettlementModal
-              result={state.settlement}
+              result={displayNames ? Object.assign({}, state.settlement, { displayNames }) : state.settlement}
               selfPlayerId={state.selfPlayerId}
               specialChicken={state.specialChicken}
               onNewGame={() => {
@@ -1875,38 +1928,18 @@ export default function Mahjong3DTable() {
         )}
 
         {/* 跨局累计总得分账本（满局时在底部注入续局/结束对局操作区） */}
-        {openPopup === 'score' && (
+        {openPopup === 'score' && (paper ? (
+          <PaperLedger ledger={scoreLedger} onClose={closePopup} onClear={clearScoreLedger}
+            selfPlayerId={state.selfPlayerId} roomNames={displayNames}>
+            {seriesActions}
+          </PaperLedger>
+        ) : (
           <>
-            <ScoreLedgerModal
-              ledger={scoreLedger}
-              onClose={closePopup}
-              onClear={clearScoreLedger}
-              selfPlayerId={state.selfPlayerId}
-              roomNames={roomNames}
-            />
-            {seriesFinished && room && (
-              <OnlineSeriesActionsPortal
-                roundsPlayed={room.roundsPlayedInSeries ?? room.roundLimit ?? DEFAULT_ROUND_LIMIT}
-                roundLimit={room.roundLimit ?? DEFAULT_ROUND_LIMIT}
-                isHost={Boolean(seat?.isHost)}
-                onContinue={(nextLimit) => {
-                  setLiveCoinDeltas(null);
-                  closePopup();
-                  online.continueSeries(nextLimit);
-                }}
-                onEnd={() => {
-                  setLiveCoinDeltas(null);
-                  closePopup();
-                  online.endSeries();
-                }}
-                onLeaveRoom={() => {
-                  clearCoinsOnExit();
-                  leaveOnlineRoom();
-                }}
-              />
-            )}
+            <ScoreLedgerModal ledger={scoreLedger} onClose={closePopup} onClear={clearScoreLedger}
+              selfPlayerId={state.selfPlayerId} roomNames={displayNames} />
+            {seriesActions}
           </>
-        )}
+        ))}
 
         {/* 牌桌内规则速查 */}
         {openPopup === 'guide' && guideTrigger && (
@@ -1924,17 +1957,13 @@ export default function Mahjong3DTable() {
         )}
 
         {/* 退出返回大厅确认弹窗 */}
-        {openPopup === 'exit' && !isOnline && (
-          <ExitGameDialog
-            onCancel={closePopup}
-            onConfirm={() => {
-              closePopup();
-              clearCoinsOnExit();
-              returnToStart();
-            }}
-          />
+        {openPopup === 'exit' && paper && (
+          <PaperExit online={isOnline} onClose={closePopup} onConfirm={confirmExit} />
         )}
-        {openPopup === 'exit' && isOnline && (
+        {openPopup === 'exit' && !paper && !isOnline && (
+          <ExitGameDialog onCancel={closePopup} onConfirm={confirmExit} />
+        )}
+        {openPopup === 'exit' && !paper && isOnline && (
           <div
             className="rz3d-exit-overlay"
             onClick={(e) => {
@@ -1960,11 +1989,7 @@ export default function Mahjong3DTable() {
                 <button
                   type="button"
                   className="rz3d-btn rz3d-btn-danger"
-                  onClick={() => {
-                    closePopup();
-                    clearCoinsOnExit();
-                    leaveOnlineRoom();
-                  }}
+                  onClick={confirmExit}
                 >
                   确认退出
                 </button>
