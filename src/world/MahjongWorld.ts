@@ -933,6 +933,8 @@ export class MahjongWorld {
   }
 
   rollDie(dealer: TableSide, points: number, done: () => void): void {
+    // 续局快照和洗牌可能在同一帧到达。洗牌结束后牌桌会重新请求掷骰。
+    if (this.machineActive) return;
     this.die.start(dealer, points, done, this.tilePool.wallHead);
     this.notifyTileFlight();
     this.requestFrame();

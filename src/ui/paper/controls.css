@@ -1,0 +1,261 @@
+.paper-btn, .ledger .rz3d-btn {
+  border: 1px solid var(--dialog-button-secondary-border);
+  border-radius: 3px 9px;
+  padding: 6px 16px;
+  font: 600 16px/1.4 var(--serif);
+  color: var(--ink);
+  background: #fffdf5;
+  min-height: 40px;
+  cursor: pointer;
+}
+.paper-btn.primary, .ledger .rz3d-btn-gold {
+  background: var(--dialog-button-fill);
+  border-color: var(--dialog-button-border);
+  color: var(--dialog-button-ink);
+}
+.paper-btn.danger, .ledger .rz3d-btn-danger {
+  color: #fff9e8;
+  background: #984735;
+  border-color: #883926;
+}
+:is(.paper-dialog,.hall-panel) button:disabled { opacity: .46; cursor: default; }
+:is(.paper-dialog,.hall-panel) button:enabled:hover { filter: brightness(.95); }
+dialog.paper-dialog {
+  --gold: #607850;
+  margin: auto;
+  padding: 0;
+  width: min(660px, 95vw);
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: hidden;
+}
+.paper-dialog[open] { display: flex; flex-direction: column; }
+.paper-dialog > header, .paper-dialog > footer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+}
+.paper-dialog > header button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  outline-offset: -2px;
+  border-radius: 3px 7px;
+  border: none;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.paper-dialog > footer { justify-content: flex-end; padding: 10px 18px; border-top: 1px solid var(--line); }
+dialog.leave { width: min(440px, 94vw); }
+.leave > header h2 { font-size: 21px; }
+.leave p { padding: 20px; font-size: 15px; line-height: 1.8; overflow: auto; }
+dialog.ledger { width: min(850px, calc(100vw - 36px - env(safe-area-inset-left) - env(safe-area-inset-right))); }
+.ledger-pages { min-height: 0; overflow: auto; padding: 16px 20px; font-variant-numeric: tabular-nums; }
+.ledger-pages ol { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 10px; }
+.ledger-pages li {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 3px 9px;
+  background: #fffdf6;
+}
+.ledger-pages li[aria-current=true] { background: #e6ebdb; border-color: #859775; }
+.ledger-pages li small { grid-column: 1; }
+.ledger-pages strong, .ledger-pages article span { overflow-wrap: anywhere; }
+.ledger-pages li strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 700 17px var(--serif); }
+.ledger-pages li b { grid-column: 2; grid-row: 1/3; align-self: center; font: 700 23px var(--serif); }
+.ledger-pages b[data-loss=true], .ledger-tools button:enabled { color: var(--red); }
+.ledger-pages small { color: var(--muted); display: block; font-size: 12px; }
+.ledger-tools { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 12px 0 5px; }
+.ledger-tools button { background: none; border: 0; padding: 8px; color: var(--ink); cursor: pointer; }
+.ledger-pages article {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 12px;
+  align-items: center;
+}
+.ledger-pages article > div:last-child { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
+.ledger-pages article b { display: inline-block; }
+.ledger-pages p { color: var(--muted); text-align: center; padding: 32px 0 50px; }
+.ledger .rz3d-ledger-series-footer {
+  margin: 0;
+  padding: 12px 18px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  flex-wrap: wrap;
+  border-color: var(--line);
+}
+.ledger .rz3d-series-wait-note { color: var(--muted); }
+/* 续局时让出账页高度，短屏只滚动配置，保留底部操作。 */
+.ledger:has(.is-modal-limit) .ledger-pages { display: none; }
+.ledger .rz3d-ledger-series-footer:has(.is-modal-limit) {
+  flex-flow: column nowrap;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.ledger .is-modal-limit { overflow-y: auto; }
+.ledger .rz3d-series-actions { flex: none; }
+@media (max-height: 520px) {
+  .ledger-pages { padding: 10px 15px; }
+  .ledger-pages li { padding: 6px 10px; }
+  .ledger-tools { margin: 6px 0; }
+  .ledger .rz3d-ledger-series-footer { padding: 8px 14px; gap: 6px; }
+}
+@media (max-width: 650px) {
+  .ledger-pages ol { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .ledger-pages article { grid-template-columns: 1fr; }
+  .ledger-pages article > div:last-child { grid-template-columns: 1fr 1fr; }
+  .ledger .rz3d-series-actions { width: 100%; }
+  .ledger .rz3d-btn { padding-inline: 9px; }
+}
+
+/* 首页和房间共用的数字输入与预设。 */
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-config,
+[data-cover=ink] #local-seed-settings {
+  --ink: #254636;
+  --muted: #626957;
+  color-scheme: light;
+  color: var(--ink);
+  width: auto;
+  padding: 10px 0;
+  border: 0;
+  border-block: 1px solid #aab19888;
+  border-radius: 0;
+  background: transparent;
+}
+.paper-dialog .rz3d-coin-config.is-lobby { border-top: 0; }
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-config-head,
+[data-cover=ink] #local-seed-settings label { flex-wrap: wrap; gap: 3px 10px; }
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-config-head label,
+[data-cover=ink] #local-seed-settings label span { white-space: nowrap; font: 600 15px 'Songti SC',serif; }
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-config-head small,
+[data-cover=ink] #local-seed-settings small { font-size: 11px; opacity: 1; color: var(--muted); }
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-config .rz3d-coin-config-controls input,
+[data-cover=ink] #local-seed-settings input {
+  background: #fffdf5;
+  color: var(--ink);
+  border: 1px solid #a9af99;
+  border-radius: 3px 7px;
+  font: 16px system-ui;
+  padding: 6px 8px;
+  min-height: 34px;
+}
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-presets button,
+[data-cover=ink] #local-seed-settings button {
+  border: 1px solid #a9af99;
+  border-radius: 3px 7px;
+  color: #284632;
+  padding: 6px 10px;
+  font-size: 14px;
+  min-height: 34px;
+}
+:is([data-cover=ink], .paper-dialog) .rz3d-coin-presets button.is-active {
+  color: #fff9e8;
+  background: #345640;
+  border-color: #345640;
+}
+[data-cover=ink] #local-seed-settings p { color: #963e2b; }
+[data-cover=ink] .rz3d-coin-config-controls input { flex: 1; }
+[data-cover=ink] .rz3d-coin-presets { display: grid; grid-template-columns: repeat(4,1fr); width: 100%; }
+[data-cover=ink] .rz3d-coin-presets button { padding-inline: 3px; font-size: 13px; }
+@media (max-height: 500px) and (orientation: landscape) {
+  [data-cover=ink] form[aria-label="入座 · 开局"] { padding-block: 10px; }
+  [data-cover=ink] .rz3d-coin-config { margin-top: 9px; padding-block: 6px; gap: 5px; }
+  [data-cover=ink] .rz3d-coin-config-controls { gap: 5px; }
+  [data-cover=ink] form[aria-label="入座 · 开局"] > div:last-child { margin-top: 2px; padding-top: 2px; }
+}
+
+/* 使用现有的听张计算和牌型标签，仅替换宣纸浮窗的内容配色。 */
+.ink-advice [role=tooltip] {
+  border: 0;
+  color: var(--ink);
+  background: var(--paper);
+}
+.ink-advice [role=tooltip] :is(article, [aria-label="自己的鸡分和杠分"]) {
+  background: #fffdf5;
+  border-color: var(--line);
+  border-radius: 2px 6px;
+}
+.ink-advice [role=tooltip] [aria-label] > div { border-color: var(--line); padding-inline: 5px; }
+.ink-advice [role=tooltip] :is(div,span,small,p) { color: var(--muted); }
+.ink-advice [role=tooltip] b { color: var(--ink); }
+.ink-advice [role=tooltip] [aria-label] > div:last-child b,
+.ink-advice [role=tooltip] article > div > div:nth-child(2) b { color: var(--red); }
+.ink-advice [role=tooltip] article div span { color: var(--ink); border-color: #b7bea7; background: #e6ebdb; }
+.ink-advice [role=tooltip] [data-tile-src] { box-shadow: 0 2px 3px #463e1b23; }
+
+/* 上游原生设置对话框内包含注入的特效、音色两组字段。 */
+.ink-layout dialog[aria-labelledby=table-settings-title] > section {
+  width: min(500px,100%);
+  padding: 0 16px 14px;
+  font-size: 15px;
+}
+.ink-layout #table-settings-title { font-size: 21px; }
+.ink-layout dialog[aria-labelledby=table-settings-title] header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: #faf7eb;
+  border-bottom: 2px solid #697f63;
+}
+.ink-layout .rz3d-effect-settings { border: 0; border-radius: 0; padding: 0; margin: 10px 0; }
+.ink-layout .rz3d-effect-settings legend, .ink-layout #table-strategies-title {
+  font: 700 16px 'Songti SC',serif;
+  padding: 4px 0;
+}
+.ink-layout dialog[aria-labelledby=table-settings-title] label {
+  min-height: 42px;
+  font-size: 14px;
+  border-top: 1px solid #d3d4c4;
+  margin: 0;
+}
+.ink-layout dialog[aria-labelledby=table-settings-title] label select {
+  width: min(48%,195px);
+  padding: 5px 8px;
+  min-height: 34px;
+  border-radius: 3px 7px;
+  font-size: 14px;
+}
+.ink-layout dialog[aria-labelledby=table-settings-title] input[role=switch] {
+  appearance: none;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 20px;
+  background: #a7af9e;
+}
+.ink-layout dialog[aria-labelledby=table-settings-title] input[role=switch]:checked { background: #33573f; }
+.ink-layout input[role=switch]::after { content: ''; display: block; width: 16px; height: 16px; background: #fffdf5; border-radius: 50%; }
+.ink-layout input[role=switch]:checked::after { margin-left: auto; }
+
+.rz3d-preload[data-paper=true], .ink-layout .rz3d-status-chip {
+  background: #faf7ebf7;
+  border: 1px solid #b7b59b;
+  border-radius: 3px 9px;
+  box-shadow: 0 3px 12px #12261933;
+  font: 600 14px 'Songti SC',serif;
+  color: #254636;
+}
+.rz3d-preload[data-paper=true] progress { accent-color: #345640; }
+.rz3d-preload[data-paper=true] button, .ink-layout .rz3d-status-error { color: #963e2b; }
+.ink-layout .rz3d-status-warn { color: #815626; }
+.ink-layout .rz3d-rematch-bar button { background: #fffdf5; border-color: #aab098; color: #254636; }
+.ink-layout .rz3d-rematch-bar button.rz3d-btn-gold { color: #fff9e8; background: #33573f; }
+
+/* 经典版保留原账本配色，也需保证小屏可以滚动到续局操作。 */
+.rz3d-stage[data-hud=classic] [aria-labelledby=score-ledger-title]:has(.rz3d-ledger-series-footer) {
+  overflow-y: auto;
+}
+.rz3d-stage[data-hud=classic] [aria-labelledby=score-ledger-title]:has(.rz3d-ledger-series-footer) > * {
+  flex-shrink: 0;
+}

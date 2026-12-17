@@ -3,6 +3,20 @@ import react from '@vitejs/plugin-react';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 
+// 上游结算总览和逐家明细内部都固定生成座位名，尚未开放昵称参数。
+function settlementNamesPlugin(): Plugin {
+  return {
+    name: 'rzmajiang-settlement-names',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?')[0].endsWith('/rzmajiang/Client/src/components/SettlementModal.tsx')) return;
+      const fallback = 'settlementPlayerNames(selfPlayerId)';
+      if (!code.includes(fallback)) this.warn('上游结算组件已变化，请检查联机昵称显示');
+      return code.replaceAll(fallback, '(result.displayNames ?? ' + fallback + ')');
+    },
+  };
+}
+
 function json5TextPlugin(): Plugin {
   return {
     name: 'rzmajiang-json5-text',
@@ -111,7 +125,7 @@ const onlineProxy = {
 
 export default defineConfig({
   base: './',
-  plugins: [json5TextPlugin(), react(), localRuntimePlugin()],
+  plugins: [settlementNamesPlugin(), json5TextPlugin(), react(), localRuntimePlugin()],
   optimizeDeps: {
     exclude: ['rzmajiang'],
     esbuildOptions: {
