@@ -372,6 +372,7 @@ export class MahjongWorld {
     );
     this.idleSpot.visible = !(
       this.baoTingLight.group.visible ||
+      this.hu3d.seatLit ||
       this.settlement3d.flip.root.visible ||
       this.hu3d.stageLit
     );

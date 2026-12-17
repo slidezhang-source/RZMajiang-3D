@@ -24,7 +24,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
   const group = new T.Group();
   const materials = new Hu3DMaterials();
   const featured = createFeaturedHu(camera, materials, tileFactory);
-  const world = createWorldHands(camera);
+  const world = createWorldHands(camera, tileFactory);
   const stage = new CinematicStage(materials);
   const specialHus = createSpecialHuEffects(materials, tileFactory, camera);
   const chickens = createChickenEffects(materials, tileFactory);
@@ -40,6 +40,9 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
     render(renderer: T.WebGLRenderer, scene: T.Scene) {
       world.render(renderer, scene, group);
     },
+    get seatLit() {
+      return group.visible && world.root.visible && world.spot.visible;
+    },
     get stageLit() {
       return group.visible && stage.group.visible;
     },
@@ -51,8 +54,7 @@ export function createHu3DEffects(tileFactory: RoundedTileFactory, camera: T.Per
       if (isWorldHand(id)) {
         world.root.visible = true;
         featured.root.visible = stage.group.visible = specialHus.root.visible = chickens.root.visible = false;
-        world.update(id, t, actor);
-        return 0;
+        return world.update(id, t, actor, winningCard);
       }
       world.root.visible = false;
       if (isBigHand(id)) {

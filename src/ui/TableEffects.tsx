@@ -86,7 +86,7 @@ function resolveSettlement3DDuration(effect: GameEffect, fanCount: number): numb
 const PATTERN_TO_HU3D: Record<string, { cueId: Hu3DCueId; duration: number }> = {
   da_dui_zi: { cueId: 'pairs', duration: worldSeconds.pairs * 1000 },
   dan_diao: { cueId: 'single', duration: worldSeconds.single * 1000 },
-  qing_yi_se: { cueId: 'pure', duration: 2600 },
+  qing_yi_se: { cueId: 'pure', duration: worldSeconds.pure * 1000 },
   qi_dui: { cueId: 'seven', duration: worldSeconds.seven * 1000 },
   long_qi_dui: { cueId: 'dragon', duration: worldSeconds.dragon * 1000 },
   di_long: { cueId: 'earthDragon', duration: worldSeconds.earthDragon * 1000 },
