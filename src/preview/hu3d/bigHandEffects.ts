@@ -2,8 +2,8 @@ import * as T from 'three';
 import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { type Palette } from './carving';
-import { jadeLotus } from './jadeLotus';
-import { whiteJadeBi, bell, doubleCoins, moonCharm } from './ornaments';
+import { dreamWeaver, moonLake } from './moonRealms';
+import { bell, doubleCoins } from './ornaments';
 
 export const tableCues = {
   dragon: '龙七对',
@@ -17,7 +17,7 @@ export const tableCues = {
   earth: '地胡',
 };
 export const seatCues = {
-  pairs: '对对胡',
+  pairs: '大对子',
   single: '单吊',
   pure: '清一色',
   seven: '七对',
@@ -39,6 +39,7 @@ interface Rig {
 
 export const worldSeconds = {
   pairs: 4.2,
+  pure: 2.6,
   seven: 3.4,
   single: 4.2,
   dragon: 5.4,
@@ -62,13 +63,11 @@ export function buildBigHand(
 ): Rig {
   switch (id) {
     case 'purePairs':
-      return doubleCoins(art, p, true);
+      return doubleCoins(art, p);
     case 'pureSingle':
-      return moonCharm(art, p, tiles, true);
-    case 'pure':
-      return whiteJadeBi(art);
+      return dreamWeaver(art, p, tiles);
     case 'pureSeven':
-      return jadeLotus(art, p);
+      return moonLake(art, p, tiles);
     case 'ready':
     case 'readyHu':
     case 'breakBell':

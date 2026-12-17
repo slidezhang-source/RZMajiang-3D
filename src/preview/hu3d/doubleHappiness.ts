@@ -1,15 +1,17 @@
 import * as T from 'three';
-import { Carving, finish, group, smooth, type Palette } from './carving';
-import { coin, tassel } from './ornaments';
+import { finish, group, smooth, type Palette } from './carving';
+import { flowerPin, luckyBell, pairMagic } from './pairMagic';
+import { flowerCoin } from './flowerCoins';
+import { tassel } from './ornaments';
 
 const { sin, cos, PI } = Math;
 
 // 每条带子穿过一枚方孔钱，再绕出左右耳、上耳和中心菱格。
 // 两路的交点交替走上下层，前端沿结路推进，末端随收紧动作摆动。
-function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial) {
+function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial, bell: T.Group) {
   const path = [
-    [3.42, -0.19, -0.34],
-    [2.76, 0.14, -0.31],
+    [2.77, 0.49, -0.24],
+    [2.26, 0.55, -0.31],
     [1.89, 0.06, -0.38],
     [1.51, -0.33, -0.31],
     [0.94, -0.47, -0.29],
@@ -78,6 +80,9 @@ function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial) {
       point.z += tail * (0.28 * sin(14 * t + i * 0.06) + wind * 0.22 * cos(wave));
     }
     tip.position.copy(samples[end]);
+    bell.position.copy(samples[0]);
+    bell.rotation.z = side * 0.17 + 0.38 * sin(t * 18 + side);
+    bell.scale.setScalar(1.04 * smooth(t, 0.29, 0.46));
     for (let i = 0; i <= end; i++) {
       tangent.subVectors(samples[Math.min(end, i + 1)], samples[Math.max(0, i - 1)]).normalize();
       width.crossVectors(forward, tangent).normalize();
@@ -114,7 +119,8 @@ function ribbon(root: T.Group, side: number, silk: T.ShaderMaterial) {
 
 export function doubleHappiness(root: T.Group, p: Palette) {
   const art = group(root);
-  const metal = coin(p, false);
+  const magic = pairMagic(art, false);
+  const metal = flowerCoin(p, 'sakura');
   const silk = finish(
     0x650216,
     0xed0c24,
@@ -131,24 +137,18 @@ export function doubleHappiness(root: T.Group, p: Palette) {
     const disc = metal.clone();
     art.add(disc);
     const fringe = tassel(art, p, 0.94 * side, -1.31, 0, false);
-    return { disc, fringe, side, stitch: ribbon(art, side, silk) };
+    return { disc, fringe, side, stitch: ribbon(art, side, silk, luckyBell(art, p)) };
   });
-  const jewel = group(art, 0, 1.04, 0.68);
-  const c = new Carving();
-  c.ring(p.gold, 0.193, 0.047, 0, 0, 0);
-  c.oval(p.ruby, [0, 0, 0.02], [0.18, 0.18, 0.106]);
-  c.oval(p.ivory, [-0.054, 0.063, 0.119], [0.035, 0.028, 0.009]);
-  c.mount(jewel);
-  return (t: number, actor: number) => {
-    const yaw = (actor * PI) / 2;
+  const jewel = flowerPin(art, p, 1.04, 0.68);
+  return (t: number) => {
     const enter = smooth(t, 0.01, 0.185),
       exit = 1 - smooth(t, 0.917, 1);
-    const knot = smooth(t, 0.64, 0.72);
-    const radius = actor === 2 ? 2.74 : 3.13;
-    root.position.set(radius * sin(yaw), 1.24 + 0.08 * sin(9 * t), radius * cos(yaw));
-    art.rotation.set(-0.86 + 0.065 * sin(9 * t), 0.08 * cos(8 * t), 0.028 * sin(t * 11));
-    art.scale.setScalar(0.865 * exit * (1 + 0.045 * sin(PI * knot)));
-    jewel.scale.setScalar(knot);
+    const knot = smooth(t, 0.605, 0.71);
+    magic(t, smooth(t, 0, 0.14) * exit);
+    art.rotation.set(0.065 * sin(9 * t), 0.08 * cos(8 * t), 0.028 * sin(t * 11));
+    art.scale.setScalar(0.79 * exit * (1 + 0.045 * sin(PI * knot)));
+    jewel.scale.setScalar(knot + 0.26 * sin(PI * knot));
+    jewel.rotation.z = (1 - knot) * PI;
     for (const { disc, fringe, side, stitch } of coins) {
       disc.position.set(side * (0.94 + 0.41 * (1 - enter)), -0.47 + 0.53 * (1 - enter), 0);
       disc.rotation.set(

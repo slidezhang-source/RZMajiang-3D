@@ -5,7 +5,9 @@ import { inscription } from './featuredHu';
 import { dragonFlight } from './dragonReliefs';
 import { palace } from './architecturalModels';
 import { riverJourney } from './river';
-import { pond } from './pond';
+import type { Card } from '@engine/types/card';
+import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
+import { seatMagic } from './seatMagic';
 import { doubleHappiness } from './doubleHappiness';
 
 function skyDome(root: T.Group) {
@@ -46,10 +48,13 @@ function skyDome(root: T.Group) {
   return sky;
 }
 
-export function createWorldHands(camera: T.PerspectiveCamera) {
+export function createWorldHands(camera: T.PerspectiveCamera, tiles: RoundedTileFactory) {
   const root = new T.Group();
   const p = palette();
   const sky = skyDome(root);
+  const spot = new T.SpotLight(0xffc884, 0, 13, 0.43, 0.66);
+  spot.visible = false;
+  root.add(spot, spot.target);
   // 海面尽头进入晨雾。完全被雾遮住时切回原机位，避免快速倒飞过河谷。
   const haze = new T.Mesh(
     new T.SphereGeometry(1, 24, 12),
@@ -76,7 +81,7 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
   let heaven: ReturnType<typeof palace> | undefined;
   const localScenes = new Map<
     WorldHand,
-    { node: T.Group; update: (t: number, actor: number) => void }
+    { node: T.Group; update: (t: number, card: Card) => void }
   >();
   const dragons = new Map<boolean, { node: T.Group; update: ReturnType<typeof dragonFlight> }>();
   const hidden: T.Object3D[] = [];
@@ -84,8 +89,8 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     fogDensity = 0;
   const twilight = new T.Color(0x214e8c),
     dawn = new T.Color(0xffaf78);
-  function update(id: WorldHand, t: number, actor: number) {
-    const local = id === 'seven' || id === 'single' || id === 'pairs';
+  function update(id: WorldHand, t: number, actor: number, card: Card) {
+    const local = id === 'pure' || id === 'seven' || id === 'single' || id === 'pairs';
     const pure = id === 'pureDragon' || id === 'pureEarth';
     const river = id === 'earth' || id === 'sky';
     const skyHand = id === 'sky';
@@ -107,28 +112,51 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     for (const scene of dragons.values()) scene.node.visible = false;
     let label = labels.get(id);
     if (!label) {
-      label = inscription(titles[id], pure || id === 'earth', true);
+      label = inscription(
+        titles[id],
+        pure || id === 'earth' || id === 'pure' || id === 'seven',
+        true,
+      );
       root.add(label);
       labels.set(id, label);
     }
     for (const [key, title] of labels) title.visible = key === id && t > 0 && t < 1;
+    spot.visible = local && t > 0 && t < 1;
     if (local) {
       let scene = localScenes.get(id);
       if (!scene) {
         const node = group(root);
-        const update = id === 'pairs' ? doubleHappiness(node, p) : pond(node, p, id === 'single');
+        const update = id === 'pairs' ? doubleHappiness(node, p) : seatMagic(id, node, p, tiles);
         scene = { node, update };
         localScenes.set(id, scene);
       }
-      scene.node.visible = t > 0 && t < 1;
-      scene.update(t, actor);
-      label.material.opacity =
-        (id === 'pairs' ? smooth(t, 0.62, 0.72) : smooth(t, 0.26, 0.41)) * leave;
-      label.scale.set(3.63, 0.635, 1);
-      label.position.copy(scene.node.position);
-      label.position.y = 0.58;
-      label.position.z += id === 'pairs' ? 1.61 : 1.08;
-      return;
+      const { node } = scene;
+      node.visible = spot.visible;
+      scene.update(t, card);
+      const yaw = (actor * Math.PI) / 2;
+      const radius = actor === 0 ? 2.59 : actor === 2 ? 2.42 : 3.13;
+      const x = radius * Math.sin(yaw),
+        z = radius * Math.cos(yaw);
+      node.position.set(x, 1.24 + 0.08 * Math.sin(9 * t), z);
+      node.quaternion.copy(camera.quaternion);
+      spot.position.set(x * 0.67, 7, z * 0.67);
+      spot.target.position.set(x, 0, z);
+      spot.color.setHex(id === 'pure' ? 0x9edcff : id === 'seven' ? 0xbabaff : 0xffc884);
+      const strength = smooth(t, 0, 0.12) * leave;
+      spot.intensity = 118 * strength;
+      // 沿视线前移并等比缩小，让饰件与光轮始终浮在牌面上方。
+      const scale = 0.75;
+      node.position.lerp(camera.position, 1 - scale);
+      node.scale.setScalar(scale);
+      const show = { pairs: 0.62, seven: 0.49, pure: 0.32, single: 0.37 }[id];
+      label.material.opacity = smooth(t, show, show + 0.1) * leave;
+      label.scale.set(3.63, 0.635, 1).multiplyScalar(scale);
+      label.position
+        .set(0, -2.11, 0.24)
+        .multiplyScalar(scale)
+        .applyQuaternion(camera.quaternion)
+        .add(node.position);
+      return 0.63 * strength;
     }
 
     // 在原机位铺满桌面。天胡固定水平位置向上升，地胡沿河推进。
@@ -228,6 +256,7 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
       .sub(lens.position)
       .setLength(5)
       .add(lens.position);
+    return 0;
   }
 
   // 过渡时以同一个相机先画牌桌，再清深度并按桌面坐标混合实景。
@@ -276,6 +305,7 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     }
   }
   function dispose() {
+    spot.dispose();
     heaven?.dispose();
     const materials = new Set<T.Material>(Object.values(p));
     const geometries = new Set<T.BufferGeometry>();
@@ -283,7 +313,8 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
       if (o instanceof T.Mesh) {
         geometries.add(o.geometry);
         if (o instanceof T.InstancedMesh) o.dispose();
-        materials.add(o.material);
+        if (Array.isArray(o.material)) o.material.forEach((m: T.Material) => materials.add(m));
+        else materials.add(o.material);
       }
     });
     for (const label of labels.values()) {
@@ -293,5 +324,5 @@ export function createWorldHands(camera: T.PerspectiveCamera) {
     materials.forEach((m) => m.dispose());
     geometries.forEach((g) => g.dispose());
   }
-  return { root, update, render, dispose };
+  return { root, update, render, dispose, spot };
 }

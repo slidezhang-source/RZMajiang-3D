@@ -2,6 +2,8 @@ import * as T from 'three';
 import type { Card } from '@engine/types/card';
 import type { RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { Carving, group, smooth, tau, type Palette } from './carving';
+import { flowerCoin } from './flowerCoins';
+import { flowerPin, luckyBell } from './pairMagic';
 
 const sides = [-1, 1];
 
@@ -63,65 +65,14 @@ export function tassel(parent: T.Group, p: Palette, x: number, y: number, z: num
   return pivot;
 }
 
-// Twin perforated coins. The center hole, rim and bosses turn as one casting.
-export function coin(p: Palette, jade: boolean) {
-  const coin = new T.Group();
-  const face = new T.Shape();
-  face.absarc(0, 0, 1, 0, tau, false);
-  const hole = new T.Path();
-  hole.moveTo(-0.31, -0.31);
-  hole.lineTo(-0.31, 0.31);
-  hole.lineTo(0.31, 0.31);
-  hole.lineTo(0.31, -0.31);
-  hole.closePath();
-  face.holes.push(hole);
-  const disc = new T.ExtrudeGeometry(face, {
-    depth: 0.14,
-    bevelThickness: 0.045,
-    bevelSize: 0.046,
-    bevelSegments: 3,
-    curveSegments: 36,
-  });
-  coin.add(new T.Mesh(disc.translate(0, 0, -0.07), jade ? p.deepJade : p.bronze));
-  const c = new Carving();
-  c.ring(p.gold, 1, 0.07, 0, 0, 0.11);
-  c.ring(p.ivory, 0.872, 0.021, 0, 0, 0.127);
-  for (let i = 0; i < 4; i++) {
-    const panel = group(coin, 0, 0, 0.13);
-    panel.rotation.z = (tau * i) / 4;
-    c.line(p.gold, [
-      [-0.31, 0.31, 0, 0.048],
-      [0, 0.31, 0, 0.048],
-      [0.31, 0.31, 0, 0.048],
-    ]);
-    c.line(jade ? p.jade : p.gold, [
-      [-0.4, 0.46, 0, 0],
-      [-0.19, 0.6, 0, 0.074],
-      [0, 0.74, 0, 0.078],
-      [0.19, 0.6, 0, 0.074],
-      [0.4, 0.46, 0, 0],
-    ]);
-    c.oval(jade ? p.celadon : p.fire, [0, 0.516, 0.03], [0.084, 0.084, 0.072]);
-    c.oval(p.gold, [0.469, 0.469, 0], [0.076, 0.154, 0.066], -0.785);
-    c.mount(panel);
-  }
-  for (let i = 0; i < 32; i++) {
-    const a = (tau * i) / 32;
-    c.oval(p.ivory, [0.94 * Math.cos(a), 0.94 * Math.sin(a), 0.144], [0.028, 0.028, 0.025]);
-  }
-  c.mount(coin);
-  return coin;
-}
-
-export function doubleCoins(root: T.Group, p: Palette, jade: boolean) {
-  const template = coin(p, jade);
+export function doubleCoins(root: T.Group, p: Palette) {
   const knot = group(root, 0, 1.43, -0.17);
   const c = new Carving();
-  const silk = jade ? p.jade : p.ruby;
+
   for (let i = 0; i < 4; i++) {
     const loop = group(knot);
     loop.rotation.z = (i * tau) / 4;
-    c.line(silk, [
+    c.line(i % 2 ? p.ruby : p.jade, [
       [-0.26, 0, 0.08, 0.103],
       [-0.33, 0.56, 0, 0.102],
       [0, 0.89, 0, 0.11],
@@ -137,48 +88,39 @@ export function doubleCoins(root: T.Group, p: Palette, jade: boolean) {
     ]);
     c.mount(loop);
   }
-  c.oval(p.gold, [0, 0, 0.19], [0.36, 0.36, 0.16]);
-  c.oval(jade ? p.celadon : p.ruby, [0, 0, 0.35], [0.24, 0.24, 0.12]);
-  c.mount(knot);
-  if (jade) {
-    const garland = group(knot, 0, -1.33, -0.44);
-    for (const sign of sides) {
-      for (let i = 0; i <= 16; i++) {
-        const t = i / 16;
-        const x = sign * (0.07 + 2.48 * t),
-          y = 1.06 - 2.74 * Math.sin(Math.PI * t);
-        const r = i % 4 === 0 ? 0.101 : 0.047;
-        c.oval(i % 4 === 0 ? p.gold : p.celadon, [x, y, 0], [r, r, r]);
-      }
+  const pin = flowerPin(knot, p, 0, 0.18);
+  const ornaments = group(root, 0, 0, -0.51);
+  const bells = sides.map((side) => {
+    // 珠链从花结向外兜起，两侧悬铃在双钱相撞后摆动。
+    const string = group(ornaments);
+    const x = 3.74 * side;
+    c.line(p.gold, [
+      [0, 1.35, 0, 0.025],
+      [x * 0.39, 1.99, 0, 0.027],
+      [x * 0.75, 1.55, 0, 0.023],
+      [x, 0.52, 0, 0.028],
+    ]);
+    const chain: [number, number, number, number][] = [];
+    for (let i = 0; i <= 12; i++) {
+      const u = i / 12;
+      const r = i % 3 === 0 ? 0.087 : 0.044;
+      const y = 1.35 - 0.83 * u - 0.74 * Math.sin(Math.PI * u);
+      chain.push([x * u, y, 0, 0.013]);
+      c.oval(i % 3 === 0 ? p.gold : p.pearl, [x * u, y, 0], [r, r, r]);
     }
-    c.mount(garland);
-  }
+    c.line(p.gold, chain);
+    c.mount(string);
+    const bell = luckyBell(string, p);
+    bell.position.set(x, 0.52, 0);
+    bell.scale.setScalar(1.28);
+    return { bell, side };
+  });
   const coins = sides.map((sign) => {
     const node = group(root);
-    const disc = template.clone();
+    const disc = flowerCoin(p, sign < 0 ? 'rose' : 'turquoise');
     node.add(disc);
-    const drop = tassel(node, p, 0, -1.04, 0, jade);
-    const bow = group(node, 0, 0, -0.28);
-    c.line(silk, [
-      [0, 0.9, 0, 0.089],
-      [-sign * 0.36, 1.33, 0, 0.087],
-      [-sign * 0.93, 1.41, -0.48, 0.09],
-    ]);
-    c.line(silk, [
-      [0, 0.87, 0, 0.083],
-      [sign * 0.61, 1.47, 0, 0.105],
-      [sign * 1.25, 1.32, 0, 0.08],
-      [sign * 1.46, 0.9, 0, 0.074],
-      [sign * 1.95, 1.13, 0, 0],
-    ]);
-    c.line(p.ivory, [
-      [sign * 0.03, 1, 0, 0],
-      [sign * 0.61, 1.61, 0, 0.028],
-      [sign * 1.28, 1.45, 0, 0.03],
-      [sign * 1.72, 1.18, 0, 0],
-    ]);
-    c.mount(bow);
-    return { sign, node, disc, drop, bow };
+    const drop = tassel(node, p, 0, -1.04, 0, sign > 0);
+    return { sign, node, disc, drop };
   });
   return {
     update(t: number) {
@@ -186,7 +128,14 @@ export function doubleCoins(root: T.Group, p: Palette, jade: boolean) {
       const strike = Math.sin(Math.PI * smooth(t, 0.27, 0.47));
       knot.scale.setScalar(0.14 + 0.86 * smooth(t, 0.09, 0.35));
       knot.rotation.z = (1 - enter) * Math.PI;
-      for (const { sign, node, disc, drop, bow } of coins) {
+      const tie = smooth(t, 0.29, 0.43);
+      pin.scale.setScalar(tie * 1.26 + 0.28 * strike);
+      pin.rotation.z = (1 - tie) * Math.PI;
+      ornaments.scale.setScalar(smooth(t, 0.22, 0.43) + 0.05 * strike);
+      for (const { bell, side } of bells) {
+        bell.rotation.z = side * (0.47 * Math.sin(23 * t) + 0.52 * strike);
+      }
+      for (const { sign, node, disc, drop } of coins) {
         node.position.set(
           sign * (1.02 + (1 - enter) * 1.44 - 0.17 * strike),
           0.02 + 0.42 * (1 - enter) + 0.09 * Math.cos(t * 10),
@@ -198,7 +147,6 @@ export function doubleCoins(root: T.Group, p: Palette, jade: boolean) {
           sign * (0.21 - 0.22 * strike),
         );
         drop.rotation.z = sign * (0.12 + 0.7 * Math.cos(t * 19) * Math.exp(-t * 2));
-        bow.rotation.z = sign * 0.09 * Math.sin(t * 12);
       }
     },
   };

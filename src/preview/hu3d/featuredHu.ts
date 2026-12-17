@@ -1,6 +1,8 @@
 import * as T from 'three';
 import type { Hu3DMaterials } from './materials';
 import { group, palette, smooth, tau } from './carving';
+import { realmSky } from './moonRealms';
+import { pairMagic } from './pairMagic';
 import { buildBigHand, seatCues, titles, type ReliefHand } from './bigHandEffects';
 import { TILE_H, TILE_D, type RoundedTileFactory } from '../../world/RoundedTileFactory';
 import { SELF_HAND_RADIUS, OPPONENT_HAND_RADIUS } from '../../world/TableLayoutEngine';
@@ -8,10 +10,7 @@ import type { Card } from '@engine/types/card';
 
 const local = (id: ReliefHand) => id === 'ready' || Object.hasOwn(seatCues, id);
 const cool = (id: ReliefHand) =>
-  id.startsWith('pure') ||
-  id === 'ready' ||
-  id === 'readyHu' ||
-  id === 'breakBell';
+  id.startsWith('pure') || id === 'ready' || id === 'readyHu' || id === 'breakBell';
 
 export function inscription(text: string, jade: boolean, small: boolean) {
   const canvas = document.createElement('canvas');
@@ -131,30 +130,14 @@ function aureole(parent: T.Group, id: ReliefHand) {
   function point(r: number, a: number) {
     vertices.push(r * Math.cos(a), r * Math.sin(a), 0);
   }
-  const lotus = id === 'pureSeven';
-  if (lotus) {
-    // Fourteen lobes in two staggered rows track the seven pairs of buds.
-    for (let i = 0; i < 14; i++) {
-      for (const sign of [-1, 1]) {
-        const a = (tau * i) / 14;
-        const edge = (u: number) =>
-          point(2.43 + u * (i % 2 ? 0.88 : 1.05), a + sign * 0.173 * Math.sin(Math.PI * u));
-        for (let j = 0; j < 32; j++) {
-          edge(j / 32);
-          edge((j + 1) / 32);
-        }
-      }
-    }
-  }
   for (let i = 0; i < 360; i++) {
     const a = (tau * i) / 360,
       b = (tau * (i + 1)) / 360;
     for (const r of [2.96, 3.025, 3.22]) {
-      if (r === 3.22 && (i % 60 > 38 || lotus)) continue;
+      if (r === 3.22 && i % 60 > 38) continue;
       point(r, a);
       point(r, b);
     }
-    if (lotus) continue;
     if (i % 3 === 0) {
       point(3.07, a);
       point(i % 15 === 0 ? 3.18 : 3.11, a);
@@ -175,7 +158,7 @@ function aureole(parent: T.Group, id: ReliefHand) {
   wheel.add(rings);
   return (t: number, fade: number) => {
     wheel.scale.setScalar(0.48 + 0.52 * smooth(t, 0, 0.32) + 0.035 * Math.sin(t * 10));
-    wheel.rotation.z = lotus ? Math.PI / 2 + t * 0.34 : t * 0.4;
+    wheel.rotation.z = t * 0.4;
     mat.opacity = fade * (jade ? 0.49 : 0.57);
   };
 }
@@ -243,6 +226,14 @@ function motes(parent: T.Group, mats: Hu3DMaterials, id: ReliefHand) {
 }
 
 function seatAura(root: T.Group, id: ReliefHand, mats: Hu3DMaterials) {
+  if (!local(id)) {
+    const magic = id === 'purePairs' ? pairMagic(root, true) : realmSky(root, id === 'pureSingle');
+    const stars = motes(root, mats, id);
+    return (t: number, fade: number) => {
+      magic(t, fade);
+      stars(t, fade);
+    };
+  }
   const stage = backdrop(id);
   root.add(stage);
   const wheel = aureole(root, id);
@@ -263,6 +254,7 @@ function createScene(
 ) {
   const root = new T.Group();
   const jade = cool(id);
+  const realm = id === 'pureSingle' || id === 'pureSeven';
   const aura = seatAura(root, id, mats);
   const title = inscription(titles[id], jade, local(id));
   root.add(title);
@@ -279,6 +271,7 @@ function createScene(
       toneMapped: false,
     }),
   );
+  light.visible = !realm;
   light.renderOrder = 10;
   const emitter = rig.center ?? art;
   emitter.add(light);
@@ -318,8 +311,8 @@ function createScene(
           (0.51 + 0.13 * Math.sin(t * 24) + 0.48 * Math.sin(Math.PI * smooth(t, 0.16, 0.32)));
         departAura(t * 1.9, strength);
       }
-      art.scale.setScalar((rig.origin ? 1 : smooth(t, 0, 0.18)) * exit);
-      art.rotation.z = (jade ? 1 : 0.26) * (1 - exit);
+      art.scale.setScalar(id === 'pureSeven' ? 1 : (rig.origin ? 1 : smooth(t, 0, 0.18)) * exit);
+      art.rotation.z = realm ? 0 : (jade ? 1 : 0.26) * (1 - exit);
       art.position.y = 0.42;
       if (declaration) {
         // 从屏幕上沿入场，落稳后摇铃。光环和题字留在报听者面前。
@@ -334,14 +327,16 @@ function createScene(
       aura(t, fade);
       light.material.opacity = fade * (0.51 + 0.13 * Math.sin(t * 24));
       if (rig.origin) light.material.opacity += 0.47 * Math.sin(Math.PI * smooth(t, 0.665, 0.817));
-      title.material.opacity = declaration
-        ? fade
-        : (rig.origin
-            ? smooth(t, 0.55, 0.73)
-            : local(id)
-              ? smooth(t, 0.1, 0.26)
-              : smooth(t, 0.26, 0.43)) * exit;
-      title.position.set(0, -3.11 - 0.35 * (1 - title.material.opacity), 0);
+      title.material.opacity = realm
+        ? smooth(t, 0.45, 0.59) * exit
+        : declaration
+          ? fade
+          : (rig.origin
+              ? smooth(t, 0.55, 0.73)
+              : local(id)
+                ? smooth(t, 0.1, 0.26)
+                : smooth(t, 0.26, 0.43)) * exit;
+      title.position.set(0, (realm ? -3.61 : -3.11) - 0.35 * (1 - title.material.opacity), 0);
       return local(id) ? 0 : 0.81 * fade;
     },
     dispose(materials: Set<T.Material>) {
@@ -350,6 +345,7 @@ function createScene(
       root.traverse((o) => {
         if (o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Points) {
           geometries.add(o.geometry);
+          if (o instanceof T.InstancedMesh) o.dispose();
           if (Array.isArray(o.material)) o.material.forEach((m: T.Material) => materials.add(m));
           else materials.add(o.material);
         } else if (o instanceof T.Sprite) materials.add(o.material);
@@ -414,7 +410,12 @@ export function createFeaturedHu(
         }
       } else {
         root.position.set(0, 0, -depth);
-        root.scale.setScalar(Math.min(height, width * 1.22) / 9.6);
+        if (camera.view?.enabled) {
+          const view = camera.view;
+          root.position.x += (width * view.offsetX) / view.width;
+          root.position.y -= (height * view.offsetY) / view.height;
+        }
+        root.scale.setScalar(Math.min(height, width * 1.12) / 9.6);
       }
       const dropHeight = (height * 0.5 - root.position.y) / root.scale.x + 3.4;
       root.position.applyQuaternion(root.quaternion).add(camera.position);
