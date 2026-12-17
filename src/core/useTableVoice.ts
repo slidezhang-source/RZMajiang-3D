@@ -1,3 +1,4 @@
+import { tableAudio } from './tableAudio';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LogEntry } from '@rz-client/state/gameReducer';
 import femaleCrispUrl from '../assets/voices/female-crisp.mp3';
@@ -22,7 +23,7 @@ export const VOICE_PACK_URLS: Record<VoicePackId, string> = {
 
 const FADE_SECONDS = 0.008;
 
-function createMultiSeatTableVoice() {
+export function createMultiSeatTableVoice() {
   let context: AudioContext | undefined;
   const rawBytes = new Map<VoicePackId, Promise<ArrayBuffer | undefined>>();
   const decoded = new Map<VoicePackId, Promise<AudioBuffer | undefined>>();
@@ -53,7 +54,11 @@ function createMultiSeatTableVoice() {
     if (!pending) {
       pending = fetchBytes(pack)
         .then((bytes) => {
-          if (!bytes || context !== ctx) return undefined;
+          if (context !== ctx) return undefined;
+          if (!bytes) {
+            decoded.delete(pack);
+            return undefined;
+          }
           // decodeAudioData 会转移传入 ArrayBuffer 的所有权，传副本保留原始字节。
           return ctx.decodeAudioData(bytes.slice(0));
         })
@@ -79,20 +84,13 @@ function createMultiSeatTableVoice() {
     sources.clear();
   }
 
-  function unlock(): AudioContext | undefined {
-    if (typeof window === 'undefined' || !window.AudioContext) return undefined;
-    try {
-      context ??= new window.AudioContext();
-      if (context.state !== 'running') {
-        void context.resume().catch(() => {});
-      }
-      for (const pack of wantedPacks) {
-        void loadBuffer(context, pack);
-      }
-      return context;
-    } catch {
-      return undefined;
+  function unlock(ctx: AudioContext) {
+    if (ctx !== context) {
+      if (context) stop();
+      decoded.clear();
+      context = ctx;
     }
+    for (const pack of wantedPacks) void loadBuffer(ctx, pack);
   }
 
   function preload(packs: Iterable<VoicePackId>): void {
@@ -105,23 +103,17 @@ function createMultiSeatTableVoice() {
     }
   }
 
-  function play(pack: VoicePackId, clipIndex: number, waitForResume = false): void {
+  function play(pack: VoicePackId, clipIndex: number): void {
     const range = VOICE_CLIP_RANGES[pack]?.[clipIndex];
     if (!range) return;
-    const ctx = context;
-    if (!ctx) return;
-
     const currentGeneration = generation;
-    const ready =
-      waitForResume && ctx.state === 'suspended'
-        ? ctx.resume().catch(() => {})
-        : Promise.resolve();
-
-    void Promise.all([ready, loadBuffer(ctx, pack)])
-      .then(([, audio]) => {
-        if (!audio || context !== ctx || generation !== currentGeneration || ctx.state !== 'running') {
-          return;
-        }
+    const expires = performance.now() + 1200;
+    tableAudio.whenRunning(() => {
+      const ctx = tableAudio.context;
+      if (!ctx || generation !== currentGeneration) return;
+      void loadBuffer(ctx, pack).then((audio) => {
+        if (!audio || context !== ctx || generation !== currentGeneration ||
+            ctx.state !== 'running' || document.hidden || performance.now() > expires) return;
         const offset = Math.max(0, Math.min(range[0], audio.duration));
         const end = Math.max(offset, Math.min(range[1], audio.duration));
         const duration = end - offset;
@@ -149,22 +141,20 @@ function createMultiSeatTableVoice() {
         source.start(start, offset, duration);
         sources.add(source);
         nextStart = start + duration;
-      })
-      .catch(() => {});
+      }).catch(() => {});
+    }, 500);
   }
 
   function preview(pack: VoicePackId): void {
     wantedPacks.add(pack);
-    const ctx = unlock();
-    if (!ctx) return;
+    tableAudio.unlock();
     stop();
-    play(pack, PREVIEW_CLIP_INDEX, true);
+    play(pack, PREVIEW_CLIP_INDEX);
   }
 
   function dispose(): void {
     stop();
     decoded.clear();
-    if (context) void context.close().catch(() => {});
     context = undefined;
   }
 
@@ -176,24 +166,18 @@ export function useTableVoice(params: {
   gameMode: 'local' | 'online';
   seatVoices: SeatVoicesMap;
   restoredThroughLogId?: number;
-}): { previewVoice: (pack: VoicePackId) => void } {
+}) {
   const { logEntries, gameMode, seatVoices, restoredThroughLogId } = params;
   const [voice] = useState(createMultiSeatTableVoice);
   const previous = useRef({ gameMode, logEntries });
   const seatVoicesRef = useRef(seatVoices);
   seatVoicesRef.current = seatVoices;
 
+  const [soundBlocked, setSoundBlocked] = useState(false);
   useEffect(() => {
-    const onUnlock = () => {
-      voice.unlock();
-    };
-    window.addEventListener('pointerdown', onUnlock, true);
-    window.addEventListener('click', onUnlock, true);
-    window.addEventListener('keydown', onUnlock, true);
+    const unbind = tableAudio.bind(voice.unlock, setSoundBlocked);
     return () => {
-      window.removeEventListener('pointerdown', onUnlock, true);
-      window.removeEventListener('click', onUnlock, true);
-      window.removeEventListener('keydown', onUnlock, true);
+      unbind();
       voice.dispose();
     };
   }, [voice]);
@@ -237,5 +221,5 @@ export function useTableVoice(params: {
     [voice],
   );
 
-  return { previewVoice };
+  return { previewVoice, soundBlocked, unlockSound: tableAudio.unlock };
 }

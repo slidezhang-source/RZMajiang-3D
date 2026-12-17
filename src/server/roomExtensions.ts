@@ -1,3 +1,5 @@
+import { beginRound, installRoundGate } from './roundGate';
+import type { GameStartEvent } from '@engine/types/event';
 import { resolveNextDealerFromSettlement } from '../core/roundOpening';
 import {
   defaultSeatVoices,
@@ -72,6 +74,7 @@ interface InternalGameSession {
   seed: number | null;
   settlement: SettlementResult | null;
   engine: {
+    on(type: 'game:start', listener: (event: GameStartEvent) => void): void;
     start: (options?: { humanSeat?: number; seed?: number; dealer?: PlayerId }) => void;
   };
   runTransition: (operation: () => boolean) => void;
@@ -80,7 +83,8 @@ interface InternalGameSession {
 
 const roomMetaMap = new WeakMap<GameRoom, RoomMetaState>();
 let extensionsInstalled = false;
-let pendingDealerForNextSessionStart: PlayerId | undefined;
+// 上游 startGame 同步构造并启动 GameSession，启动期间将房间与新会话关联。
+let startingRoom: GameRoom | undefined;
 
 export function normalizeInitialCoins(raw: unknown, fallback = DEFAULT_ROOM_INITIAL_COINS): number {
   const n = typeof raw === 'number' ? raw : Number(raw);
@@ -247,8 +251,10 @@ export function installRoomExtensions(): void {
     internal.started = true;
     internal.seed = seed >>> 0;
     internal.settlement = null;
-    const dealer = pendingDealerForNextSessionStart;
-    pendingDealerForNextSessionStart = undefined;
+    const room = startingRoom;
+    const next = room && getRoomMetaState(room).nextDealer;
+    const dealer = room && next !== undefined && (room as unknown as InternalGameRoom).seats[next] ? next : undefined;
+    if (room) internal.engine.on('game:start', event => beginRound(room, this, event));
     internal.runTransition(() => {
       internal.engine.start({
         humanSeat: 1,
@@ -260,6 +266,7 @@ export function installRoomExtensions(): void {
   };
 
   const proto = GameRoom.prototype as unknown as InternalGameRoom;
+  installRoundGate(proto);
   const origStartGame = proto.startGame;
   const origSendGameEvent = proto.sendGameEvent;
   const origRoomStateFor = proto.roomStateFor;
@@ -288,18 +295,12 @@ export function installRoomExtensions(): void {
 
   proto.startGame = function (this: GameRoom, playerId: PlayerId) {
     const internal = this as unknown as InternalGameRoom;
-    const meta = getRoomMetaState(this);
-    const activeIds = internal.seats
-      .filter((s): s is InternalSeat => Boolean(s))
-      .map((s) => s.playerId);
-    pendingDealerForNextSessionStart =
-      meta.nextDealer !== undefined && activeIds.includes(meta.nextDealer)
-        ? meta.nextDealer
-        : undefined;
+    const previous = startingRoom;
+    startingRoom = this;
     try {
       origStartGame.call(internal, playerId);
     } finally {
-      pendingDealerForNextSessionStart = undefined;
+      startingRoom = previous;
     }
   };
 

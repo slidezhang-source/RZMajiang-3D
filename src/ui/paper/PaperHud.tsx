@@ -209,7 +209,7 @@ export default function PaperHud(props: Props) {
     limit,
     (room?.roundsPlayedInSeries ?? 0) + (room?.status === 'playing' ? 1 : 0),
   );
-  const dealer = state.settlement?.dealer ?? state.opening?.dealer ?? state.snapshots.at(-1)?.dealer;
+  const dealer = state.settlement?.dealer ?? (session.isOnline ? session.online.round?.dealer : state.opening?.dealer) ?? state.snapshots.at(-1)?.dealer;
   const [fromMenu, setFromMenu] = useState(false);
   const [historyPlayer, setHistoryPlayer] = useState(state.selfPlayerId);
   const hud = useRef<HTMLDivElement>(null);

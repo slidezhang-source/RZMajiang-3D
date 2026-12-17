@@ -1,3 +1,4 @@
+import { tableAudio } from '../core/tableAudio';
 import { STORM_SECONDS, STRIKE_TIMES } from './stormTimeline';
 import type { ShuffleTimeline } from './ShuffleTimeline';
 
@@ -6,27 +7,15 @@ import type { ShuffleTimeline } from './ShuffleTimeline';
  * 牌名与碰杠报听胡自摸人声播报由 src/core/useTableVoice 负责）
  */
 export class SpatialAudioManager {
-  private ctx: AudioContext | null = null;
   private lastClackAt = 0;
-
-  unlock = (): void => {
-    if (typeof window === 'undefined' || !window.AudioContext) return;
-    try {
-      if (!this.ctx) {
-        this.ctx = new window.AudioContext();
-      }
-      if (this.ctx.state !== 'running') {
-        void this.ctx.resume().catch(() => {});
-      }
-    } catch {
-      // 忽略无音频设备环境
-    }
-  };
 
   /** 清脆麻将落桌声 */
   playTileClack(intensity = 1): void {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const ctx = tableAudio.context;
+    if (!ctx || ctx.state !== 'running') {
+      tableAudio.whenRunning(() => this.playTileClack(intensity), 180);
+      return;
+    }
     const now = performance.now();
     if (now - this.lastClackAt < 45) return;
     this.lastClackAt = now;
@@ -60,8 +49,11 @@ export class SpatialAudioManager {
 
   /** 自摸天光：温润澄澈泛音光鸣 */
   playZimoBeam(): void {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const ctx = tableAudio.context;
+    if (!ctx || ctx.state !== 'running') {
+      tableAudio.whenRunning(() => this.playZimoBeam(), 180);
+      return;
+    }
     const t = ctx.currentTime;
     const freqs = [523.25, 783.99, 1046.5, 1567.98];
     freqs.forEach((f, idx) => {
@@ -82,8 +74,11 @@ export class SpatialAudioManager {
 
   /** 放炮惊雷：单次清脆高压电弧劈裂声 */
   playDianpaoLightning(): void {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const ctx = tableAudio.context;
+    if (!ctx || ctx.state !== 'running') {
+      tableAudio.whenRunning(() => this.playDianpaoLightning(), 180);
+      return;
+    }
     const t = ctx.currentTime + 0.14;
     const dur = 0.52;
     const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
@@ -123,8 +118,12 @@ export class SpatialAudioManager {
 
   /** 一炮多响：3.2s 呼啸狂风 + 倾盆暴雨 + 三道连环炸雷空间声景 */
   playMultiPaoStorm(): (() => void) | undefined {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const ctx = tableAudio.context;
+    if (!ctx || ctx.state !== 'running') {
+      let stop: (() => void) | undefined;
+      const cancel = tableAudio.whenRunning(() => { stop = this.playMultiPaoStorm(); }, 250);
+      return () => { cancel(); stop?.(); };
+    }
     const start = ctx.currentTime;
     const totalDur = STORM_SECONDS;
     const len = Math.floor(ctx.sampleRate * totalDur);
@@ -218,8 +217,12 @@ export class SpatialAudioManager {
   }
 
   playShuffleMachine(timing: ShuffleTimeline, mix: boolean): (() => void) | undefined {
-    const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    const ctx = tableAudio.context;
+    if (!ctx || ctx.state !== 'running') {
+      let stop: (() => void) | undefined;
+      const cancel = tableAudio.whenRunning(() => { stop = this.playShuffleMachine(timing, mix); }, 250);
+      return () => { cancel(); stop?.(); };
+    }
     const start = ctx.currentTime;
     const motor = ctx.createOscillator();
     const motorGain = ctx.createGain();
@@ -280,12 +283,5 @@ export class SpatialAudioManager {
       motorGain.disconnect();
       muffled.disconnect();
     };
-  }
-
-  dispose(): void {
-    if (this.ctx) {
-      void this.ctx.close().catch(() => {});
-      this.ctx = null;
-    }
   }
 }
