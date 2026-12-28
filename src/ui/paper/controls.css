@@ -238,7 +238,7 @@ dialog.ledger { width: min(850px, calc(100vw - 36px - env(safe-area-inset-left) 
 .ink-layout input[role=switch]::after { content: ''; display: block; width: 16px; height: 16px; background: #fffdf5; border-radius: 50%; }
 .ink-layout input[role=switch]:checked::after { margin-left: auto; }
 
-.rz3d-preload[data-paper=true], .ink-layout .rz3d-status-chip {
+.ink-layout .rz3d-status-chip {
   background: #faf7ebf7;
   border: 1px solid #b7b59b;
   border-radius: 3px 9px;
@@ -246,8 +246,7 @@ dialog.ledger { width: min(850px, calc(100vw - 36px - env(safe-area-inset-left) 
   font: 600 14px 'Songti SC',serif;
   color: #254636;
 }
-.rz3d-preload[data-paper=true] progress { accent-color: #345640; }
-.rz3d-preload[data-paper=true] button, .ink-layout .rz3d-status-error { color: #963e2b; }
+.ink-layout .rz3d-status-error { color: #963e2b; }
 .ink-layout .rz3d-status-warn { color: #815626; }
 .ink-layout .rz3d-rematch-bar button { background: #fffdf5; border-color: #aab098; color: #254636; }
 .ink-layout .rz3d-rematch-bar button.rz3d-btn-gold { color: #fff9e8; background: #33573f; }
