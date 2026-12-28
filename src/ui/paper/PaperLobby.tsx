@@ -1,7 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { DEFAULT_AGENT_STRATEGY, type AgentStrategyProfile } from '@engine/agent/types';
+import { activePlayerIds, validateGameExchange } from '@engine/config/game';
 import { AI_HINT_STRATEGY_OPTIONS, strategyLabel } from '@rz-client/agent/agentHint';
-import GameRulesEditor from '@rz-client/components/GameRulesEditor';
+import { DEFAULT_RULE_PRESET, matchingRulePreset, RULE_PRESETS, type RuleProfile } from '@rz-client/rules/ruleProfiles';
+import { loadRuleProfile } from '@rz-client/rules/ruleProfileStorage';
+import { PaperRulesDialog } from './PaperRulesDialog';
 import ExchangeRulesEditor from '@rz-client/components/ExchangeRulesEditor';
 import shell from '@rz-client/components/dialogShell.module.css';
 import type { useOnlineRoomGame } from '../../core/useOnlineRoomGame';
@@ -23,6 +26,15 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [settings, setSettings] = useState(false);
+  const [editingRules, setEditingRules] = useState(false);
+  const [creationProfile, setCreationProfile] = useState<RuleProfile>(() => loadRuleProfile() ?? DEFAULT_RULE_PRESET);
+  const profile: RuleProfile = room ? {
+    schemaVersion: 3, name: '自定义规则', gameRules: room.gameRules,
+    scoringRules: room.scoringRules ?? DEFAULT_RULE_PRESET.scoringRules,
+    chickenRules: room.chickenRules ?? DEFAULT_RULE_PRESET.chickenRules,
+  } : creationProfile;
+  const preset = RULE_PRESETS.find(item => matchingRulePreset({ ...profile, name: item.name }));
+  const ruleName = preset?.name ?? '自定义规则';
   const self = room?.seats[room.selfPlayerId];
   const canEdit = !room || Boolean(self?.isHost && room.status === 'waiting');
   const empty = room?.seats.some(s => !s);
@@ -41,7 +53,7 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
     setMessage('');
     try {
       if (join) await online.joinRoom(code, nickname);
-      else await online.createRoom(nickname, coins, rounds);
+      else await online.createRoom(nickname, coins, rounds, creationProfile);
     } catch {
       setMessage('连接失败，请检查网络后重试');
     } finally {
@@ -122,6 +134,9 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
       {settings && <PaperDialog kind="rules" title={room ? '房间设置' : '建房设置'} id="room-settings" onClose={() => setSettings(false)}>
         <div className="room-fields">
           <fieldset disabled={!canEdit}>{children}</fieldset>
+          <button className="hall-options" onClick={() => setEditingRules(true)}>
+            规则设置 <small>{ruleName}</small><Icon name="right" size={15} />
+          </button>
           {room && <>
             <label className="room-pace">人机响应间隔（秒）
               <input type="number" min="0" max="5" step="0.1" disabled={!canEdit}
@@ -132,13 +147,24 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
                   else input.value = String((room.aiActionIntervalMs ?? 500) / 1000);
                 }} />
             </label>
-            <GameRulesEditor book value={room.gameRules} onChange={online.setGameRules} disabled={!canEdit} />
             <ExchangeRulesEditor book value={room.openingExchange} onChange={online.setExchangeRules} disabled={!canEdit} />
           </>}
           {error && <p role="alert">{error}</p>}
         </div>
         <footer><button className="paper-btn primary" onClick={() => setSettings(false)}>完成</button></footer>
       </PaperDialog>}
+      {settings && editingRules && <PaperRulesDialog room profile={{ ...profile, name: ruleName }}
+        readOnly={!canEdit} onClose={() => setEditingRules(false)} onSave={next => {
+          if (room) {
+            const count = activePlayerIds(next.gameRules).length;
+            if (room.seats.slice(count).some(Boolean)) throw new Error('请先移除超出新模式人数的座位');
+            if (next.gameRules) validateGameExchange(next.gameRules, room.openingExchange);
+            online.setRuleProfile(next);
+          } else {
+            setCreationProfile(next);
+          }
+          setEditingRules(false);
+        }} />}
     </main>
   );
 }
