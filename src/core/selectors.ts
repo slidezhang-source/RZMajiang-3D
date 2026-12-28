@@ -151,6 +151,10 @@ export function computeInteractionDerived(
         : hasBaoTingOffer
         ? baoTingDecision === 'hu_offered'
           ? '请选择胡或过'
+          : baoTingActions.some(action => action.shiSanLan)
+          ? baoTingDecision === 'selecting'
+            ? '任选一张打出，随机定听'
+            : '十三烂 · 随机定听'
           : baoTingDecision === 'selecting'
           ? '请选择发光手牌完成报听'
           : '请选择报听或过'
@@ -231,6 +235,7 @@ export function computeTingAnalysis(
     scoringRules,
     chickenRules,
     isBaoTing: selfPlayer.isBaoTing,
+    shiSanLanWait: selfPlayer.shiSanLanWait,
   };
 
   const canShowDiscardTingHints = canDiscard || handInteractionMode === 'bao_ting';

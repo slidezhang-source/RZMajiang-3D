@@ -517,6 +517,21 @@
   z-index: 28;
 }
 
+.rz3d-lan-wait {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  white-space: nowrap;
+  padding: 5px 10px;
+  color: #224637;
+  background: #faf5e6;
+  border: 1px solid #c6ad77;
+  border-radius: 7px;
+  font: 600 14px/1.4 "Songti SC", serif;
+  box-shadow: 0 2px 8px #132b2540;
+  pointer-events: none;
+}
+
 .rz3d-bottom-right-dock {
   position: fixed;
   right: 18px;

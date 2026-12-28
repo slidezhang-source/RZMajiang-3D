@@ -4,6 +4,9 @@ import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { PlayerId } from '@engine/types/game';
+import { validateGameRules } from '@engine/config/game';
+import { validateScoringRules } from '@engine/config/scoring';
+import { validateChickenRules } from '@engine/config/chicken';
 import { GameRoom, type GameRoomOptions, type RoomConnection } from '@server/GameRoom';
 import { RoomManager } from '@server/RoomManager';
 import { loadOnlineServerConfig, type OnlineServerConfig } from '@server/config';
@@ -15,6 +18,7 @@ import {
   type AddBotPayload,
   type ClientCommandEnvelope,
   type CreateRoomPayload,
+  type SetGameRulesPayload,
   type ErrorPayload,
   type JoinRoomPayload,
   type RemoveBotPayload,
@@ -166,7 +170,11 @@ export function createOnlineServer(
         roundLimit?: unknown;
         voicePack?: unknown;
       };
-      const room = rooms.createRoom(connection, sanitizeNickname(payload?.nickname));
+      const room = rooms.createRoom(connection, sanitizeNickname(payload?.nickname), {
+        ...(payload?.rules !== undefined && { gameRules: validateGameRules(payload.rules) }),
+        ...(payload?.scoringRules !== undefined && { scoringRules: validateScoringRules(payload.scoringRules) }),
+        ...(payload?.chickenRules !== undefined && { chickenRules: validateChickenRules(payload.chickenRules) }),
+      });
       const meta = getRoomMetaState(room);
       if (payload?.initialCoins !== undefined) {
         const init = normalizeInitialCoins(payload.initialCoins);
@@ -225,9 +233,11 @@ export function createOnlineServer(
       case 'start_game':
         room.startGame(playerId);
         break;
-      case 'set_game_rules':
-        room.setGameRules(playerId, (command.payload as { rules: unknown })?.rules);
+      case 'set_game_rules': {
+        const payload = command.payload as SetGameRulesPayload;
+        room.setGameRules(playerId, payload?.rules, payload?.scoringRules, payload?.chickenRules);
         break;
+      }
       case 'set_ai_interval':
         room.setAIInterval(playerId, (command.payload as { ms?: unknown })?.ms);
         break;

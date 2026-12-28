@@ -10,6 +10,7 @@ import type { LocalGameStartOptions } from '@rz-client/types/localGame';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 
 import GameStartPanel from '@rz-client/components/GameStartPanel';
+import { PaperRulesDialog } from './paper/PaperRulesDialog';
 import OnlineLobbyPanel from '@rz-client/components/OnlineLobbyPanel';
 import TableTool from '@rz-client/components/TableTool';
 import TableSettingsDialog from '@rz-client/components/TableSettingsDialog';
@@ -1085,6 +1086,7 @@ export default function Mahjong3DTable() {
             variant="start"
           />
           <GameStartPanel
+            RulesEditorScreen={PaperRulesDialog}
             onStart={setQueuedStart}
             onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
           />
@@ -1363,7 +1365,7 @@ export default function Mahjong3DTable() {
                   <span className="rz3d-mini-seal rz3d-seal-dealer">庄</span>
                 )}
                 {p.isBaoTing && (
-                  <span className="rz3d-mini-seal rz3d-seal-ting">听</span>
+                  <span className="rz3d-mini-seal rz3d-seal-ting">{p.shiSanLan ? '十三烂' : '听'}</span>
                 )}
                 {isTrusteeship && (
                   <span className="rz3d-mini-seal rz3d-seal-trusteeship">托管</span>
@@ -1489,6 +1491,11 @@ export default function Mahjong3DTable() {
 
         {/* 听牌浮窗与右下角「听 N」徽章 */}
         <div className="rz3d-ting-slot">
+          {interaction.selfPlayer.shiSanLanWait && !state.settlement && (
+            <span className="rz3d-lan-wait" role="status">
+              十三烂 · 胡{cardName(interaction.selfPlayer.shiSanLanWait)}
+            </span>
+          )}
           {(ting.currentTingHint || ting.hoveredTingHint) && (
             <TingStatusHint
               hint={ting.currentTingHint}

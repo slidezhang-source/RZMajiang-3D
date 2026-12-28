@@ -98,6 +98,7 @@ const PATTERN_TO_HU3D: Record<string, { cueId: Hu3DCueId; duration: number }> = 
   tian_hu: { cueId: 'sky', duration: worldSeconds.sky * 1000 },
   di_hu: { cueId: 'earth', duration: worldSeconds.earth * 1000 },
   bao_ting_hu: { cueId: 'readyHu', duration: 2000 },
+  shi_san_lan: { cueId: 'readyHu', duration: 2000 },
   sha_bao_hu: { cueId: 'breakBell', duration: 2000 },
 };
 

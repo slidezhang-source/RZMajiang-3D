@@ -109,6 +109,7 @@
 .hall-actions { justify-content: flex-end; padding-block: 16px; }
 .hall-actions small { margin-right: auto; }
 .room-fields { overflow-y: auto; padding: 8px 20px 18px; font-size: 15px; }
+.room-fields .hall-options { display: flex; align-items: center; gap: 10px; font: inherit; }
 .room-fields > fieldset:first-child { border: 0; min-width: 0; }
 .room-pace { display: flex; align-items: center; justify-content: space-between; padding-block: 12px; }
 .room-pace input { width: 90px; }

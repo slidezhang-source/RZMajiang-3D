@@ -18,6 +18,7 @@ import type {
 } from '@server/protocol';
 import { settlementEffects, winningEffects } from '@rz-client/components/settlementEffects';
 import { OnlineGameClient } from '@rz-client/online/OnlineGameClient';
+import { resolveRuleProfileGameRules, type RuleProfile } from '@rz-client/rules/ruleProfiles';
 import { createInitialState, gameReducer, type GameEffect, type UIState } from '@rz-client/state/gameReducer';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { loadSelfVoicePack, type SeatVoicesMap, type VoicePackId } from './voicePacks';
@@ -26,6 +27,14 @@ const RESUME_STORAGE_KEY = 'rzmajiang-online-resume';
 
 type ResumeBinding = RoomBindingPayload;
 type RoomRuleFields = 'scoringRules' | 'chickenRules';
+
+function roomRules(profile: RuleProfile) {
+  return {
+    rules: resolveRuleProfileGameRules(profile),
+    scoringRules: profile.scoringRules,
+    chickenRules: profile.chickenRules,
+  };
+}
 
 export interface OnlineSeatView extends RoomSeatView {
   coins?: number;
@@ -79,7 +88,8 @@ export function useOnlineRoomGame(enabled = true): {
   dealComplete: boolean;
   acknowledgeDeal: () => void;
   lobby: OnlineLobbyState;
-  createRoom: (nickname: string, initialCoins?: number, roundLimit?: number) => Promise<void>;
+  createRoom: (nickname: string, initialCoins?: number, roundLimit?: number, profile?: RuleProfile) => Promise<void>;
+  setRuleProfile: (profile: RuleProfile) => void;
   joinRoom: (roomCode: string, nickname: string) => Promise<void>;
   setReady: (ready: boolean) => void;
   addBot: (strategy: AgentStrategyProfile) => void;
@@ -221,7 +231,7 @@ export function useOnlineRoomGame(enabled = true): {
           });
           break;
         case 'bao_ting':
-          dispatch({ type: 'DECLARE_BAO_TING', player: event.player });
+          dispatch({ type: 'DECLARE_BAO_TING', player: event.player, shiSanLan: event.shiSanLan });
           enqueueEffect({ kind: 'bao_ting', player: event.player, card: event.card });
           break;
         case 'hu':
@@ -416,11 +426,12 @@ export function useOnlineRoomGame(enabled = true): {
   }, []);
 
   const createRoom = useCallback(
-    async (nickname: string, initialCoins?: number, roundLimit?: number) => {
+    async (nickname: string, initialCoins?: number, roundLimit?: number, profile?: RuleProfile) => {
       setLobby((current) => ({ ...current, error: null }));
       const client = await connect();
       client.send('create_room', {
         nickname,
+        ...(profile && roomRules(profile)),
         voicePack: loadSelfVoicePack(),
         ...(initialCoins === undefined ? {} : { initialCoins }),
         ...(roundLimit === undefined ? {} : { roundLimit }),
@@ -587,6 +598,11 @@ export function useOnlineRoomGame(enabled = true): {
     continueSeries,
     endSeries,
     setGameRules,
+    setRuleProfile(profile) {
+      const binding = bindingRef.current;
+      if (!binding || !lobby.connected) throw new Error('连接已断开，请重连后再保存');
+      clientRef.current?.send('set_game_rules', roomRules(profile), binding.roomId);
+    },
     finishExchangeAnimation,
     rematch,
     performAction,

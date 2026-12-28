@@ -204,6 +204,7 @@ export default function PaperHud(props: Props) {
     aiHint,
   } = session;
   const menu = useRef<HTMLButtonElement>(null);
+  const privateWait = state.players.find(p => p.id === state.selfPlayerId)?.shiSanLanWait;
   const limit = room?.roundLimit ?? DEFAULT_ROUND_LIMIT;
   const round = Math.min(
     limit,
@@ -235,7 +236,7 @@ export default function PaperHud(props: Props) {
             : info?.trusteeship
               ? '托管'
               : '';
-    const tags = [dealer === p.id ? '庄' : '', p.isBaoTing ? '听' : '', status].filter(Boolean);
+    const tags = [dealer === p.id ? '庄' : '', p.shiSanLan ? '十三烂' : p.isBaoTing ? '听' : '', status].filter(Boolean);
     const money = (
       <span className="coins">
         <Coin />
@@ -248,7 +249,7 @@ export default function PaperHud(props: Props) {
         className={'seat s' + side}
         aria-current={!state.settlement && state.currentPlayer === p.id}
         title={[name, ...tags, p.handCount + ' 张'].join(' · ')}
-        aria-label={name + '，查看对局历史'}
+        aria-label={[name, ...tags, '查看对局历史'].join('，')}
         onClick={() => {
           setHistoryPlayer(p.id);
           setFromMenu(false);
@@ -417,12 +418,12 @@ export default function PaperHud(props: Props) {
           <div className="assist">
             {ting.currentTingHint && (
               <button
-                aria-label="听牌详情"
+                aria-label={privateWait ? `十三烂，听${cardName(privateWait)}，查看听牌详情` : "听牌详情"}
                 aria-expanded={popup === 'ting'}
                 onClick={() => open(popup === 'ting' ? null : 'ting')}
               >
                 <em>听</em>
-                <span>{ting.currentTingHint.totalRemaining} 张</span>
+                <span>{privateWait ? cardName(privateWait) : `${ting.currentTingHint.totalRemaining} 张`}</span>
               </button>
             )}
             <button
