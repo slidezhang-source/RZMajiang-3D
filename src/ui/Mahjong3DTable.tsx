@@ -49,6 +49,8 @@ import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
 import { MahjongWorld } from '../world/MahjongWorld';
+import TableLoading from './loading/TableLoading';
+import { randomLoadingTheme } from './loading/theme';
 import {
   DEFAULT_ROUND_LIMIT,
   OnlineRoundLimitField,
@@ -335,6 +337,8 @@ export default function Mahjong3DTable() {
   const [progress, setProgress] = useState(0);
   const [preloadFailed, setPreloadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [loadingTheme, setLoadingTheme] = useState(randomLoadingTheme);
+  const [backgroundLoad, setBackgroundLoad] = useState(false);
   const [queuedStart, setQueuedStart] = useState<LocalGameStartOptions | null>(null);
   const tableInactive = !preparedWorld || showOnlineLobby || (!isOnline && state.phase === 'idle');
 
@@ -509,7 +513,9 @@ export default function Mahjong3DTable() {
           onTileTrigger: (meta) => triggerHandlerRef.current(meta),
           onTileFlightChange: handleTileFlightChange,
         });
-        await world.preload(setProgress);
+        await world.preload(percent => {
+          if (!cancelled) setProgress(percent);
+        });
         if (!cancelled) setPreparedWorld(world);
       } catch (error) {
         if (cancelled) return;
@@ -953,35 +959,28 @@ export default function Mahjong3DTable() {
     startNewGame,
   ]);
 
+  const canBrowseLobby = showOnlineLobby || (!isOnline && state.phase === 'idle');
   const preparation = !preparedWorld && (
-    <div className="rz3d-preload" data-paper={paper} role="status">
-      {preloadFailed ? (
-        <>
-          牌桌加载失败
-          <button
-            type="button"
-            onClick={() => {
-              setProgress(0);
-              setPreloadFailed(false);
-              setAttempt((n) => n + 1);
-            }}
-          >
-            重试
-          </button>
-        </>
-      ) : (
-        <>
-          <span>{queuedStart ? '即将入座' : progress < 15 ? '准备牌面' : '准备牌桌特效'}</span>
-          <progress value={progress} max={100} aria-label="牌桌加载进度" />
-          <span>{progress}%</span>
-          {queuedStart && (
-            <button type="button" onClick={() => setQueuedStart(null)}>
-              取消
-            </button>
-          )}
-        </>
-      )}
-    </div>
+    <TableLoading
+      key={attempt}
+      theme={loadingTheme}
+      progress={progress}
+      failed={preloadFailed}
+      compact={backgroundLoad && canBrowseLobby && !queuedStart}
+      queued={Boolean(queuedStart)}
+      onExpand={() => setBackgroundLoad(false)}
+      onDismiss={canBrowseLobby ? () => {
+        setQueuedStart(null);
+        setBackgroundLoad(true);
+      } : undefined}
+      onRetry={() => {
+        setProgress(0);
+        setPreloadFailed(false);
+        setBackgroundLoad(false);
+        setLoadingTheme(randomLoadingTheme());
+        setAttempt(n => n + 1);
+      }}
+    />
   );
 
   // --- 联机等待大厅（创建 / 加入房间 / 席位准备 / 规则配置） ---
@@ -1090,13 +1089,13 @@ export default function Mahjong3DTable() {
             onOnline={supportsOnlineMode ? enterOnlineMode : undefined}
           />
         </div>
-        <div className={queuedStart ? 'rz3d-waiting' : undefined}>{preparation}</div>
+        {preparation}
       </>
     );
   }
 
   if (!preparedWorld) {
-    return <div className="rz3d-stage rz3d-waiting">{preparation}</div>;
+    return <div className="rz3d-stage">{preparation}</div>;
   }
 
   const activeIds = state.players.map((p) => p.id);
