@@ -1,7 +1,12 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { artwork } from './illustration';
-import { pieces } from './pieces';
+import tiles from './art/tiles.webp';
+import wan from './art/wan.webp';
+import tong from './art/tong.webp';
+import tiao from './art/tiao.webp';
+import dice from './art/dice.webp';
+import one from './art/one.webp';
+import four from './art/four.webp';
 import type { LoadingTheme } from './theme';
 import css from './TableLoading.module.css';
 
@@ -17,59 +22,43 @@ interface Props {
 }
 
 function LoadingArt({ theme, progress }: Pick<Props, 'theme' | 'progress'>) {
-  const base = useRef<HTMLCanvasElement>(null);
-  const objects = useRef<HTMLCanvasElement>(null);
-  const glints = useRef<HTMLCanvasElement>(null);
-  const fraction = useRef(0);
-  useLayoutEffect(() => {
-    fraction.current = progress / 100;
-  }, [progress]);
-
-  useEffect(() => {
-    const background = base.current?.getContext('2d');
-    const foreground = glints.current?.getContext('2d');
-    const canvas = objects.current;
-    if (!background || !foreground || !canvas) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let illustration: ReturnType<typeof artwork>;
-    let models: ReturnType<typeof pieces> | undefined;
-    let previous = 0;
-    let elapsed = 0;
-    let frame: number;
-
-    function render(now: number) {
-      frame = requestAnimationFrame(render);
-      // 限制装饰动画的帧率，优先让牌桌预热和编译着色器。
-      if (now - previous < 32) return;
-      if (previous) elapsed += Math.min(0.1, (now - previous) / 1000);
-      previous = now;
-      const quiet = reduced.matches;
-      illustration(quiet ? 0 : elapsed, fraction.current);
-      models?.draw(elapsed, quiet);
-    }
-
-    // 延迟一帧，避免 StrictMode 试挂载申请第二个 WebGL 上下文。
-    frame = requestAnimationFrame((now) => {
-      illustration = artwork(background, foreground, theme);
-      try {
-        models = pieces(canvas, theme);
-      } catch (error) {
-        // 装饰层不可用时仍保留进度和重试入口。
-        console.warn('无法绘制加载模型', error);
-      }
-      render(now);
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      models?.dispose();
-    };
-  }, [theme]);
-
   return (
     <div className={css.art} aria-hidden="true">
-      <canvas ref={base} width={1160} height={720} />
-      <canvas ref={objects} className={css.objects} width={1160} height={720} />
-      <canvas ref={glints} width={1160} height={720} />
+      {theme === 'tiles' ? (
+        <>
+          <img className={css.plate} src={tiles} alt="" />
+          <span className={css.orbit} />
+          <span className={css.wan}>
+            <img src={wan} alt="" />
+          </span>
+          <span className={css.tong}>
+            <img src={tong} alt="" />
+          </span>
+          <span className={css.tiao}>
+            <img src={tiao} alt="" />
+          </span>
+        </>
+      ) : (
+        <>
+          <img className={css.plate} src={dice} alt="" />
+          <svg className={css.plate} viewBox="0 0 580 360">
+            <circle
+              cx="290"
+              cy="177"
+              r="146"
+              fill="none"
+              stroke="#ffe09a"
+              strokeWidth="2"
+              transform="rotate(-90 290 177)"
+              pathLength="100"
+              strokeDasharray={progress + ' 100'}
+            />
+          </svg>
+          <span className={css.indicator} style={{ transform: 'rotate(' + progress / 100 + 'turn)' }} />
+          <img className={css.one} src={one} alt="" />
+          <img className={css.four} src={four} alt="" />
+        </>
+      )}
     </div>
   );
 }
@@ -125,7 +114,8 @@ export default function TableLoading(props: Props) {
                 aria-valuemax={100}
               >
                 <div className={css.line}>
-                  <i style={{ width: progress + '%' }} />
+                  <i style={{ transform: 'scaleX(' + progress / 100 + ')' }} />
+                  <span style={{ transform: 'translateX(' + (progress - 100) + '%)' }} />
                 </div>
                 <div className={css.label}>
                   <span>{stage}</span>
