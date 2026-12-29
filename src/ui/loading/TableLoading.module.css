@@ -6,7 +6,6 @@
   --active: #244d3e;
   --panel: #fffcf0c7;
   --contrast: #fff9e8;
-  --motion: 0.45s;
 }
 .screen[data-loading-theme='dice'] {
   color: #ffedc6;
@@ -43,19 +42,12 @@
   backdrop-filter: blur(15px) saturate(1.48);
   -webkit-backdrop-filter: blur(15px) saturate(1.48);
 }
-.screen::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' opacity='.65' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
-  background-size: 162px;
-  opacity: 0.092;
-  mix-blend-mode: multiply;
-}
-.screen[data-loading-theme='dice']::before {
-  opacity: 0.11;
-  mix-blend-mode: soft-light;
+@media (pointer: coarse) {
+  .screen::backdrop,
+  .screen[data-loading-theme='dice']::backdrop {
+    -webkit-backdrop-filter: blur(9px);
+    backdrop-filter: blur(9px);
+  }
 }
 .content {
   position: absolute;
@@ -73,18 +65,160 @@
   aspect-ratio: 580/360;
   flex: none;
 }
-.art canvas {
+.plate {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.objects {
-  filter: drop-shadow(1px 7px 5px #382e201f);
+
+/* 底图按 580 × 360 排版，透明图层为 180 × 180，投影已烘焙。 */
+.wan,
+.tong,
+.tiao,
+.one,
+.four {
+  position: absolute;
+  width: 31.0345%;
+  aspect-ratio: 1;
+  margin: -15.5172% 0 0 -15.5172%;
 }
-.screen[data-loading-theme='dice'] .objects {
-  filter: drop-shadow(0 7px 9px #0016104d);
+.wan,
+.tong,
+.tiao {
+  top: 54.167%;
+  animation: fan 480ms cubic-bezier(0.2, 0.78, 0.25, 1.16) var(--delay) backwards;
 }
+/* 入场与循环分开变换，避免同一图层上的动画争用 transform。 */
+.wan img,
+.tong img,
+.tiao img {
+  width: 100%;
+  display: block;
+  animation: floatTile 2.8s ease-in-out calc(480ms + var(--delay)) infinite;
+}
+.wan {
+  left: 34.483%;
+  --delay: 0ms;
+  --from: 42%;
+  --turn: 16deg;
+}
+.tong {
+  left: 65.517%;
+  --delay: 110ms;
+  --from: -42%;
+  --turn: -16deg;
+}
+.tiao {
+  left: 50%;
+  top: 48.056%;
+  --delay: 220ms;
+  --from: 0%;
+  --turn: 0deg;
+}
+@keyframes fan {
+  from {
+    opacity: 0;
+    transform: translate(var(--from), 23%) rotate(var(--turn)) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes floatTile {
+  0%,
+  100% {
+    transform: none;
+  }
+  34% {
+    transform: translateY(-6%) rotate(calc(var(--turn) * -0.15));
+  }
+  74% {
+    transform: translateY(1%) rotate(calc(var(--turn) * 0.05));
+  }
+}
+
+.one,
+.four {
+  animation: tumble 2.6s infinite;
+}
+.one {
+  left: 41.207%;
+  top: 45.833%;
+  --turn: -1turn;
+  --drift: -4%;
+}
+.four {
+  left: 58.793%;
+  top: 55.833%;
+  --turn: 1turn;
+  --drift: 4%;
+  animation-delay: 200ms;
+}
+@keyframes tumble {
+  0% {
+    transform: none;
+    animation-timing-function: ease-out;
+  }
+  21% {
+    transform: translate(var(--drift), -17%) rotate(calc(var(--turn) * 0.55));
+    animation-timing-function: ease-in;
+  }
+  42% {
+    transform: translate(0, 0) rotate(var(--turn));
+    animation-timing-function: ease-out;
+  }
+  49% {
+    transform: translate(0, -3%) rotate(calc(var(--turn) * 1.02));
+    animation-timing-function: ease-in;
+  }
+  57%,
+  100% {
+    transform: translate(0, 0) rotate(var(--turn));
+    animation-timing-function: ease-in-out;
+  }
+  78% {
+    transform: translate(0, -2%) rotate(calc(var(--turn) * 0.99));
+    animation-timing-function: ease-in-out;
+  }
+}
+
+.orbit,
+.indicator {
+  position: absolute;
+  left: 50%;
+  top: 49.167%;
+  height: 35.278%;
+  transform-origin: top;
+}
+.orbit {
+  animation: orbit 7s linear infinite;
+  color: #b2893f;
+}
+@keyframes orbit {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.orbit::after,
+.indicator::after {
+  position: absolute;
+  content: '';
+  top: -100%;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.indicator {
+  height: 40.556%;
+  color: #fff2c6;
+}
+.indicator::after {
+  box-shadow: 0 0 12px 4px #ffca56a0;
+}
+
 .screen h1 {
   position: relative;
   margin: -0.18em 0 0;
@@ -126,15 +260,17 @@
   border-radius: 2px;
   position: relative;
 }
-.line i {
+.line i,
+.line span {
   position: absolute;
-  display: block;
-  height: 100%;
-  width: 0%;
-  transition: width 0.15s;
+  inset: 0;
+  transition: transform 0.15s;
+}
+.line i {
+  transform-origin: left;
   background: linear-gradient(90deg, #876732, #d0a65e 80%, var(--brass));
 }
-.line i:after {
+.line span::after {
   content: '';
   position: absolute;
   right: 0;
@@ -279,7 +415,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .line i {
+  .art img,
+  .art span {
+    animation: none;
+  }
+  .line i,
+  .line span {
     transition: none;
   }
 }
