@@ -27,6 +27,36 @@ interface LogicalTileDraft extends Omit<PhysicalTileDescriptor, 'uid'> {
   matchSig: string;
 }
 
+// 结算只按双方汇总责任鸡补差。用首张常鸡的认领日志定位具体牌，
+// 避免后续跟冲或另一种常鸡覆盖上一次的责任事件。
+function responsibilityClaims(state: UIState, rules: ChickenHighlightRules) {
+  const claims = new Set<string>();
+  const special = state.specialChicken;
+  if (special?.kind === 'responsibility_ji') {
+    claims.add(`${special.playerId}:${special.zone}:${cardKey(special.card)}`);
+  }
+  const adjustments = state.settlement?.responsibilityJi;
+  if (!adjustments) return claims;
+  const seen = new Set<string>();
+  let pending: { key: string; source: PlayerId } | undefined;
+  for (const entry of state.logEntries) {
+    if (entry.action === 'draw') pending = undefined;
+    if (!entry.card) continue;
+    const key = cardKey(entry.card);
+    if (entry.action === 'discard') {
+      pending = rules.changKeys.has(key) && !seen.has(key) ? { key, source: entry.player } : undefined;
+      seen.add(key);
+    } else if (pending?.key === key && adjustments[entry.player]?.[pending.source] !== undefined) {
+      if (entry.action === 'peng' || entry.action === 'ming_gang') {
+        claims.add(`${entry.player}:meld:${key}`);
+      } else if (entry.action === 'dian_pao_hu') {
+        claims.add(`${entry.player}:hand:${key}`);
+      }
+    }
+  }
+  return claims;
+}
+
 /**
  * 108 张实体麻将牌持久化身份追踪器：
  * 保证同一张牌从 牌墙 -> 手牌 -> 换牌 -> 待响应焦点 -> 牌河 -> 碰杠区 的跨区迁移始终复用同一个 3D 实体 UID，
@@ -152,36 +182,28 @@ export class TileIdentityTracker {
       }
     }
 
+    const claims = showChickenHighlights && chickenRules ? responsibilityClaims(state, chickenRules) : null;
     const resolveHighlight = (
       card: Card | null,
       playerId: PlayerId,
-      chickenZone: ChickenTileZone | null,
+      chickenZone: ChickenTileZone,
+      special = false,
       isRecommended = false,
-      allowSameCard = false,
     ): TileHighlightState => {
       if (!card) return 'none';
 
       if (showChickenHighlights && chickenRules && chickenZone) {
         const rawStatus = chickenTileStatus(chickenRules, playerId, chickenZone, card);
-        const special =
-          state.specialChicken &&
-          state.specialChicken.playerId === playerId &&
-          state.specialChicken.zone === chickenZone &&
-          cardEq(state.specialChicken.card, card);
-        const display = chickenDisplayStatus(rawStatus, Boolean(special));
+        const display = chickenDisplayStatus(rawStatus, special);
         if (display === 'gold') return 'chicken_gold';
-        if (display === 'special') {
-          return state.specialChicken?.kind === 'responsibility_ji'
-            ? 'chicken_ze'
-            : 'chicken_chong';
-        }
+        if (display === 'special') return chickenZone === 'revealed' ? 'chicken_chong' : 'chicken_ze';
         if (display === 'fan') return 'chicken_fan';
         if (display === 'chang') return 'chicken_chang';
         if (display === 'reverse') return 'chicken_reverse';
       }
 
       if (isRecommended) return 'recommended';
-      if (allowSameCard && hoveredHandCard && cardEq(hoveredHandCard, card)) {
+      if (chickenZone !== 'hand' && hoveredHandCard && cardEq(hoveredHandCard, card)) {
         return 'same_card';
       }
       return 'none';
@@ -191,6 +213,8 @@ export class TileIdentityTracker {
     for (const player of state.players) {
       const side = resolveTableSide(activeIds, state.selfPlayerId, player.id);
       const isSelf = player.id === state.selfPlayerId;
+      const isClaim = (zone: 'hand' | 'meld', card: Card) =>
+        claims?.has(`${player.id}:${zone}:${cardKey(card)}`) ?? false;
 
       // 结算或胡牌触发时优先使用权威公开手牌；胡牌者无论自摸还是放炮胡，均将胡的那张牌单独排到最右边
       const playerWinCard = winningCardByPlayer.get(player.id) ?? null;
@@ -392,7 +416,8 @@ export class TileIdentityTracker {
             hasTingMarker,
             isBestTing,
             isExchangeSelected,
-            highlight: resolveHighlight(card, player.id, 'hand', isRecommended, false),
+            highlight: resolveHighlight(card, player.id, 'hand',
+              isWinningRightmostTile && !!card && isClaim('hand', card), isRecommended),
             interaction: interactionMeta,
           });
         }
@@ -450,7 +475,8 @@ export class TileIdentityTracker {
             slotIndex: meldGroupIdx,
             subIndex: sub,
             groupTotal: totalMeldGroups,
-            highlight: resolveHighlight(card, player.id, 'meld', false, true),
+            highlight: resolveHighlight(card, player.id, 'meld',
+              sub === 2 && isClaim('meld', card)),
           });
         });
       }
@@ -479,7 +505,8 @@ export class TileIdentityTracker {
             subIndex: sub,
             groupTotal: totalMeldGroups,
             kongSourceDir: sub === 1 ? kongDir : null,
-            highlight: isAnDown ? 'none' : resolveHighlight(card, player.id, 'meld', false, true),
+            highlight: isAnDown ? 'none' : resolveHighlight(card, player.id, 'meld',
+              gang.type === 'bu' && sub === 2 && isClaim('meld', card)),
           });
         });
 
@@ -496,7 +523,8 @@ export class TileIdentityTracker {
           subIndex: 1,
           groupTotal: totalMeldGroups,
           kongSourceDir: kongDir,
-          highlight: resolveHighlight(topCard, player.id, 'meld', false, true),
+          highlight: resolveHighlight(topCard, player.id, 'meld',
+            gang.type === 'ming' && isClaim('meld', topCard)),
         });
 
       }
@@ -507,6 +535,20 @@ export class TileIdentityTracker {
         state.pendingDiscard.status === 'waiting' &&
         !hasSettlement;
 
+      // 快照只含未被认领的鸡牌，按同名牌在牌河中的出现次序逐张匹配。
+      const charges = new Map<string, boolean[]>();
+      if (showChickenHighlights) {
+        for (const entry of authoritativeSettlement?.playerCards?.[player.id]?.revealedJi ?? []) {
+          const key = cardKey(entry.card);
+          const flags = charges.get(key) ?? [];
+          flags.push(entry.isChongFengJi);
+          charges.set(key, flags);
+        }
+        const event = state.specialChicken;
+        if (event?.kind === 'chong_feng_ji' && event.playerId === player.id && !charges.has(cardKey(event.card))) {
+          charges.set(cardKey(event.card), [true]);
+        }
+      }
       player.discards.forEach((card, dIdx) => {
         const isPendingFocus =
           hasPendingFromThisPlayer && dIdx === player.discards.length - 1;
@@ -533,7 +575,7 @@ export class TileIdentityTracker {
           baoTingRiverIndex: baoTingRiverIndexByPlayer.get(player.id),
           isBaoTingDeclaration: isBaoTingDecl,
           isLatestDiscard: isLatest,
-          highlight: resolveHighlight(card, player.id, 'revealed', false, true),
+          highlight: resolveHighlight(card, player.id, 'revealed', charges.get(cardKey(card))?.shift()),
         });
       });
     }
