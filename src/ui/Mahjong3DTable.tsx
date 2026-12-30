@@ -639,10 +639,8 @@ export default function Mahjong3DTable() {
         : '';
 
     const statusLabel =
-      rolling
-        ? '庄家掷骰'
-        : state.phase === 'dealing'
-        ? (isOnline && online.dealComplete ? '等待其他玩家' : '正在发牌')
+      state.phase === 'dealing'
+        ? (isOnline && online.dealComplete ? '等待其他玩家' : '')
         : state.exchange || state.exchangeAnimation
         ? '开局换牌'
         : settlementVisuals.hasSettlement
@@ -1675,12 +1673,6 @@ export default function Mahjong3DTable() {
           />
         ) : renderClassicHud()}
 
-        {cut && state.phase === 'dealing' && !rolling && (
-          <div className="rz3d-cut-caption" role="status">
-            <b>{cut.points} 点</b> 庄家{cut.relative}开墙 · 留 {cut.points} 墩
-          </div>
-        )}
-
         {/* 桌面中央过场提示、联机状态告警 & 结算回看牌桌切换按钮 */}
         <div className="rz3d-center-banner">
           {session.soundBlocked && (
@@ -1753,8 +1745,11 @@ export default function Mahjong3DTable() {
           )}
         </div>
 
-        {/* 底部交互操作浮层：开局换牌栏 / 搓牌快捷条 / 碰杠胡报听 ActionBar */}
-        <div className={paper ? 'rz3d-action-zone ink-actions ' + shell.theme : 'rz3d-action-zone'}>
+        {/* 交互操作浮层：开局换牌栏 / 搓牌快捷条 / 碰杠胡报听 ActionBar */}
+        <div
+          className={paper ? 'rz3d-action-zone ink-actions ' + shell.theme : 'rz3d-action-zone'}
+          data-prompt={state.promptMode}
+        >
           {paper && response && (
             <span className="from">
               {['本家', '下家', '对家', '上家'][resolveTableSide(activeIds, state.selfPlayerId, response.playerId)]}打出

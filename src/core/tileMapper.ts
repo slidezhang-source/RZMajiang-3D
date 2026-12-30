@@ -298,13 +298,6 @@ export class TileIdentityTracker {
           ? rawCount + 1
           : rawCount;
 
-        const bestIndex =
-          isSelf && handCards
-            ? player.isBaoTing
-              ? state.lastDrawnIndex ?? -1
-              : handCards.findIndex((c) => cardKey(c) === ting.bestKey)
-            : -1;
-
         for (let i = 0; i < effectiveHandCount; i++) {
           const isWinningRightmostTile = isWinningPlayer && i === effectiveHandCount - 1;
           const card = opponentLocked
@@ -321,7 +314,6 @@ export class TileIdentityTracker {
           let interactionMeta: PhysicalTileDescriptor['interaction'];
           let isDimmed = false;
           let hasTingMarker = false;
-          let isBestTing = false;
           let isExchangeSelected = false;
 
           if (isSelf && card && !isHandRevealedFlat) {
@@ -377,13 +369,6 @@ export class TileIdentityTracker {
 
               const tingHint = isEnabled ? ting.discardTingHints.get(cardKey(card)) : undefined;
               hasTingMarker = Boolean(tingHint || isBaoTingCandidate);
-              isBestTing =
-                Boolean(tingHint) &&
-                interaction.handInteractionMode === 'normal' &&
-                interaction.canDiscard &&
-                i === bestIndex &&
-                cardKey(card) === ting.bestKey;
-
               interactionMeta = {
                 handIndex: i,
                 card,
@@ -414,7 +399,6 @@ export class TileIdentityTracker {
             isBaoTing: Boolean(player.isBaoTing),
             isDimmed,
             hasTingMarker,
-            isBestTing,
             isExchangeSelected,
             highlight: resolveHighlight(card, player.id, 'hand',
               isWinningRightmostTile && !!card && isClaim('hand', card), isRecommended),

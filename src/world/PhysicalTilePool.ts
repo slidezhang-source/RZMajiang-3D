@@ -50,7 +50,7 @@ const HIGHLIGHT_COLORS: Record<'same_card'|'recommended', { hex: number; opacity
 
 /**
  * 108 (+4 冗余) 张持久化实体麻将牌池：
- * 统一管理每张牌的平滑插值、抛物线抓打飞行弧线、听牌青印与最优出牌朱印、
+ * 统一管理每张牌的平滑插值、抛物线抓打飞行弧线、听牌菱标、
  * 桌面同名牌泛光联动、杠牌来源铜标与捉鸡玉釉光效。
  */
 export class PhysicalTilePool {
@@ -531,8 +531,7 @@ export class PhysicalTilePool {
       }
 
       // 装饰件显隐与色彩更新
-      if (desc.hasTingMarker) this.tingSeals.show(ent.tingSeal, Boolean(desc.isBestTing));
-      else ent.tingSeal.visible = false;
+      ent.tingSeal.visible = Boolean(desc.hasTingMarker);
 
       if (desc.highlight === 'recommended' || desc.highlight === 'same_card') {
         const cfg = HIGHLIGHT_COLORS[desc.highlight];

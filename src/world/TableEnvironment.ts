@@ -363,11 +363,10 @@ export class TableEnvironment {
       ctx.fillStyle = '#f4eddb';
       ctx.font = '700 124px "PingFang SC", sans-serif';
       ctx.fillText(String(wallRemaining), 256, 294);
+      ctx.fillStyle = '#d6ba7e';
+      ctx.font = '600 32px "PingFang SC", sans-serif';
+      ctx.fillText(statusLabel, 256, 376);
     }
-
-    ctx.fillStyle = '#d6ba7e';
-    ctx.font = '600 32px "PingFang SC", sans-serif';
-    ctx.fillText(statusLabel, 256, params.rolling ? 427 : 376);
 
     this.centerTex.needsUpdate = true;
 

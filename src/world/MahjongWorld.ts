@@ -18,6 +18,8 @@ import type {
 import { SIDE_ROTATIONS, TABLE_INNER, TableEnvironment } from './TableEnvironment';
 import { createPaperTexture } from './paperFelt';
 import { WALL_STEP_GAP } from './MachineDeck';
+import { computeTileTarget } from './TableLayoutEngine';
+import { TING_MARKER_SIZE, TING_MARKER_Y, TING_MARKER_Z } from './TingSeals';
 import { TILE_W } from './RoundedTileFactory';
 import { OpeningDie } from './OpeningDie';
 import { shuffleTimeline } from './ShuffleTimeline';
@@ -226,7 +228,6 @@ export class MahjongWorld {
             subIndex: 0,
             groupTotal: highlights.length,
             hasTingMarker: uid === 1 || uid === 2,
-            isBestTing: uid === 1,
           })),
           { tileSize: this.tileSize, hoveredHandIndex: null, touchSelectedHandIndex: null, elapsed: 0 },
         );
@@ -832,7 +833,9 @@ export class MahjongWorld {
 
   setTileSize(size: TileSizeMode): void {
     this.requestFrame();
+    if (this.tileSize === size) return;
     this.tileSize = size;
+    this.refreshCameraTargets();
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -850,7 +853,13 @@ export class MahjongWorld {
     }
     this.camera.zoom = 1;
     this.camera.clearViewOffset();
-    if (!this.container || this.cameraMode === 'free') return;
+    if (!this.container) return;
+    const stage = this.container.parentElement;
+    if (this.cameraMode === 'free') {
+      stage?.style.removeProperty('--rz3d-hand-top');
+      stage?.style.removeProperty('--rz3d-hand-edge');
+      return;
+    }
 
     // 小屏优先取景四家的手牌和副露区，把空桌角让给牌面。
     const style = getComputedStyle(this.container);
@@ -917,6 +926,27 @@ export class MahjongWorld {
     const offsetX = (center.x * zoom * w + right - left) / 2;
     const offsetY = (bottom - top - center.y * zoom * h) / 2;
     this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
+
+    // 用目标机位投影选中手牌的菱标上缘，避免抬牌、切换视角时按钮遮挡标记。
+    const canvasTop = this.container.offsetTop;
+    const handEdge = (raised: boolean) => {
+      const hand = computeTileTarget({
+        uid: 0, visible: true, zone: 'hand', side: 0, playerId: null, card: null,
+        faceDown: false, slotIndex: 6, subIndex: 0, groupTotal: 14, highlight: 'none',
+      }, {
+        isHovered: false, isTouchSelected: raised, topView: this.cameraMode === 'top',
+        tileSize: this.tileSize, elapsed: 0,
+      });
+      const marker = new THREE.Vector3(0, TING_MARKER_Y, TING_MARKER_Z)
+        .multiply(hand.scale).applyQuaternion(hand.quaternion).add(hand.position)
+        .applyMatrix4(view.matrixWorldInverse);
+      // Sprite 始终朝向镜头，在相机坐标系中计算高度。
+      if (raised) marker.y += TING_MARKER_SIZE * hand.scale.y;
+      const y = marker.applyMatrix4(this.camera.projectionMatrix).y;
+      return canvasTop + (1 - y) * h / 2;
+    };
+    stage?.style.setProperty('--rz3d-hand-top', `${handEdge(true)}px`);
+    stage?.style.setProperty('--rz3d-hand-edge', `${handEdge(false)}px`);
   }
 
   cancelOpening(): void {
