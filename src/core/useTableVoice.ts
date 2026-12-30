@@ -163,6 +163,7 @@ export function createMultiSeatTableVoice() {
 
 export function useTableVoice(params: {
   logEntries: readonly LogEntry[];
+  preloadPacks: VoicePackId[];
   gameMode: 'local' | 'online';
   seatVoices: SeatVoicesMap;
   restoredThroughLogId?: number;
@@ -182,12 +183,9 @@ export function useTableVoice(params: {
     };
   }, [voice]);
 
-  const v0 = seatVoices[0];
-  const v1 = seatVoices[1];
-  const v2 = seatVoices[2];
-  const v3 = seatVoices[3];
+  const [v0, v1, v2, v3] = params.preloadPacks;
   useEffect(() => {
-    voice.preload([v0, v1, v2, v3]);
+    voice.preload([v0, v1, v2, v3].filter(Boolean));
   }, [voice, v0, v1, v2, v3]);
 
   useEffect(() => {

@@ -37,6 +37,11 @@ test('WebKit 触屏联机大厅、洗牌后掷骰开墙发牌、刷新激活声�
   const page = await browser.newPage({ ...devices['iPhone 13'], viewport: { width: 844, height: 390 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  const packs = new Set();
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.url().endsWith('.mp3')) packs.add(path);
+  });
   const events = [];
   page.on('websocket', ws => {
     ws.on('framesent', ({ payload }) => events.push(JSON.parse(payload).type));
@@ -44,6 +49,15 @@ test('WebKit 触屏联机大厅、洗牌后掷骰开墙发牌、刷新激活声�
       const m = JSON.parse(payload);
       events.push(m.type === 'game_event' ? m.payload.type : m.type);
     });
+  });
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(...args) {
+        super(...args);
+        if (this.url.includes('/game-ws')) window.roomSocket = this;
+      }
+    };
   });
   await page.goto(server.resolvedUrls.local[0] + '?room=123456');
   const button = name => page.getByRole('button', { name, exact: true });
@@ -59,16 +73,30 @@ test('WebKit 触屏联机大厅、洗牌后掷骰开墙发牌、刷新激活声�
     }), name + ' 应在首屏可点击');
   }
   assert.equal(await page.getByLabel('房间码', { exact: true }).inputValue(), '123456');
-  await page.locator('.rz3d-preload').waitFor({ state: 'hidden' });
+  await page.locator('.rz3d-preload dialog').waitFor({ state: 'hidden' });
+  assert.equal(packs.size, 1, '空大厅只请求本人语音');
   await checkReachable('创建房间');
   await checkReachable('加入房间');
   await page.getByRole('button', { name: /建房设置/ }).tap();
   await tap('16局');
   await tap('完成');
+  const allPacks = page.waitForRequest(req => req.url().endsWith('.mp3') && packs.size === 4);
   await tap('创建房间');
   for (let n = 0; n < 3; n++) await tap('添加人机');
   await page.locator('.hall-seats select').nth(2).waitFor();
   await checkReachable('开始牌局');
+  await allPacks;
+  assert.equal(packs.size, 4, '补齐座位后预加载所有已使用音色');
+  // 主动中断传输，验证无需刷新即可恢复同一房间，且不重复建房。
+  const previous = await roomCodeFromPage();
+  function roomCodeFromPage() {
+    return page.evaluate(() => JSON.parse(localStorage.getItem('rzmajiang-online-resume')).roomCode);
+  }
+  await page.evaluate(() => window.roomSocket.close());
+  await page.getByText('正在恢复连接…').waitFor();
+  await page.getByText('正在恢复连接…').waitFor({ state: 'hidden' });
+  assert.equal(await roomCodeFromPage(), previous);
+  assert.equal(events.filter(e => e === 'room_created').length, 1);
   await page.getByRole('button', { name: /房间设置/ }).tap();
   assert.equal(await page.getByLabel('自定义对局次数').inputValue(), '16');
   await tap('完成');

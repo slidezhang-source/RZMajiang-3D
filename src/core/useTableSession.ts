@@ -118,6 +118,9 @@ export function useTableSession() {
   const seatVoices = isOnline ? onlineSeatVoices : localSeatVoices;
   const { previewVoice, soundBlocked, unlockSound } = useTableVoice({
     logEntries: state.logEntries,
+    preloadPacks: room && isOnline
+      ? room.seats.flatMap(s => s ? [seatVoices[s.playerId]] : [])
+      : state.phase === 'idle' ? [selfVoicePack] : state.players.map(p => seatVoices[p.id]),
     gameMode,
     seatVoices,
     restoredThroughLogId: state.restoredThroughLogId,

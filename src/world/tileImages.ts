@@ -31,6 +31,10 @@ export function tileImage(key: string) {
     const base = `${import.meta.env.BASE_URL}tiles/mahjong_tiles/${key}`;
     pending = decode(base + '.png').then((image) => image ?? decode(base + '.svg'));
     images.set(key, pending);
+    // 临时超时只影响当前请求，下一次初始化仍可重新加载。
+    void pending.then(image => {
+      if (!image && images.get(key) === pending) images.delete(key);
+    });
   }
   return pending;
 }
