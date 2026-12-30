@@ -4,8 +4,7 @@ import { cardEq, cardKey, cardName, type Card } from '@engine/types/card';
 import type { Action } from '@engine/types/action';
 import type { PlayerId } from '@engine/types/game';
 import { validateExchangeCards } from '@engine/config/exchange';
-import { chooseExchange } from '@engine/agent/exchange';
-import { DEFAULT_AGENT_STRATEGY } from '@engine/agent/types';
+import { expertExchange } from '@engine/agent/expert';
 import type { LocalGameStartOptions } from '@rz-client/types/localGame';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 
@@ -184,7 +183,6 @@ export default function Mahjong3DTable() {
     scoreLedger,
     clearScoreLedger,
     roomNames,
-    selfStrategy,
     setOnlineSeatStrategy,
     seatVoices,
     selfVoicePack,
@@ -1130,11 +1128,7 @@ export default function Mahjong3DTable() {
       .find((s) => s.phase === 'exchange' && s.playerId === state.selfPlayerId);
     if (!snap || !selfHand.length) return;
     try {
-      const profile =
-        (isOnline ? selfStrategy : playerDecisionConfigs[state.selfPlayerId]?.profile) ??
-        DEFAULT_AGENT_STRATEGY;
-      const result = chooseExchange(snap, profile);
-      const remaining = [...result.action.cards];
+      const remaining = [...expertExchange(snap).cards];
       const nextIndices: number[] = [];
       selfHand.forEach((card, idx) => {
         const match = remaining.findIndex((c) => cardKey(c) === cardKey(card));

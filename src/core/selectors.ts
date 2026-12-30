@@ -1,10 +1,10 @@
 import { seaBottomActive } from '@engine/config/game';
-import { cardsToCountMap, cardKey, cardName, type Card } from '@engine/types/card';
+import { cardKey, cardName, type Card } from '@engine/types/card';
 import type { BaoTingAction, DiscardAction } from '@engine/types/action';
 import type { PlayerId } from '@engine/types/game';
 import type { ChickenRules } from '@engine/config/chicken';
 import type { ScoringRules } from '@engine/config/scoring';
-import { publicTileDanger } from '@agent/algorithm/guizhou-v3';
+import { decideExpert } from '@engine/agent/expert';
 import type { PlayerView, UIState } from '@rz-client/state/gameReducer';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 import type { AIHintState } from '@rz-client/agent/agentHint';
@@ -14,7 +14,6 @@ import {
   tingDiscardRecords,
   type TingHint,
 } from '@rz-client/components/tingHints';
-import { rankDiscardTingCandidates } from '@rz-client/components/discardTingValue';
 import {
   buildChickenHighlightRules,
   chickenTileStatus,
@@ -249,27 +248,14 @@ export function computeTingAnalysis(
 
   let bestKey: string | null = null;
   if (canDiscard && discardTingHints.size > 0) {
-    const visible = cardsToCountMap(visibleCards);
-    const opponents = state.players
-      .filter((p) => p.id !== state.selfPlayerId)
-      .map((p) => ({
-        isBaoTing: Boolean(p.isBaoTing),
-        meldCount: p.pengCards.length / 3 + p.gangEntries.length,
-        discards:
-          state.publicDiscardRecords
-            ?.filter((r) => r.playerId === p.id)
-            .map((r) => r.card) ?? p.discards,
-      }));
-    const legalKeys = new Set(
-      state.availableActions.flatMap((a) => (a.type === 'discard' ? [cardKey(a.card)] : [])),
-    );
-    const candidates = new Map(
-      [...discardTingHints].filter(([key]) => legalKeys.has(key)),
-    );
-    if (candidates.size > 0) {
-      bestKey = rankDiscardTingCandidates(candidates, (card) =>
-        publicTileDanger(visible, opponents, state.wallRemaining, card),
-      ).bestKey;
+    // 描金方印只在本次决策中能打听的候选之间比较，完整提示仍可选择胡牌或杠牌。
+    const snapshot = state.snapshots.findLast(s =>
+      s.playerId === state.selfPlayerId && s.decisionId === state.decisionId && s.phase === 'discard');
+    const choices = snapshot?.availableActions.filter(a =>
+      a.type === 'discard' && discardTingHints.has(cardKey(a.card)));
+    if (snapshot && choices?.length) {
+      const { action } = decideExpert(snapshot, choices);
+      if (action.type === 'discard') bestKey = cardKey(action.card);
     }
   }
 
