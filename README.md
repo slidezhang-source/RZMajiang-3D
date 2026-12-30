@@ -44,7 +44,7 @@ cd RZMajiang-3D
 
 单机和联机默认使用「专家」。提示、托管、电脑席位和换牌推荐直接调用引擎。描金方印在当前能打听的合法舍牌里选出专家推荐的一张。完整提示还会考虑胡牌、杠牌等动作，所以两者可能不同。
 
-依赖锁定到含十三烂的[专家引擎版本](https://github.com/slidezhang-source/RZMajiang/blob/d35c9b758214d322c48448c4cd2b7d9275c3b3e4/docs/expert.md)。升级时将下方的 `COMMIT_SHA` 替换为目标提交，保留更新后的清单与锁文件。
+依赖锁定到含十三烂的[专家引擎版本](https://github.com/slidezhang-source/RZMajiang/blob/692410273a9cce374061de8975640f964b3deaa9/docs/expert.md)。升级时将下方的 `COMMIT_SHA` 替换为目标提交，保留更新后的清单与锁文件。
 
 ```bash
 npm install "git+https://github.com/slidezhang-source/RZMajiang.git#COMMIT_SHA"

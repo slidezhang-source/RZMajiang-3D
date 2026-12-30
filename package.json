@@ -24,7 +24,7 @@
     "json5": "^2.2.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "rzmajiang": "git+https://github.com/slidezhang-source/RZMajiang.git#d35c9b758214d322c48448c4cd2b7d9275c3b3e4",
+    "rzmajiang": "git+https://github.com/slidezhang-source/RZMajiang.git#692410273a9cce374061de8975640f964b3deaa9",
     "three": "^0.187.0"
   },
   "devDependencies": {
