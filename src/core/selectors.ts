@@ -316,7 +316,7 @@ function unluckyJiSides(state: UIState, rules: ChickenHighlightRules): TableSide
   const matches = (card: Card) => rules.fanKeys.has(cardKey(card));
   const sides: TableSide[] = [];
   for (const player of state.players) {
-    if (rules.tingStatus[player.id] !== false) continue;
+    if (player.id === rules.burnedPlayerId || rules.tingStatus[player.id] !== false) continue;
     const cards = state.settlement?.playerCards?.[player.id];
     const peng = cards?.pengArea ?? player.pengCards;
     const gang = cards?.gangArea ?? player.gangEntries;

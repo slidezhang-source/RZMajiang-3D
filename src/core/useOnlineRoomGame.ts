@@ -244,6 +244,10 @@ export function useOnlineRoomGame(enabled = true): {
           });
           break;
         case 'chong_feng_ji':
+          dispatch({
+            type: 'MARK_SPECIAL_CHICKEN',
+            chicken: { kind: 'chong_feng_ji', playerId: event.player, card: event.card, zone: 'revealed' },
+          });
           enqueueEffect({
             kind: 'chong_feng_ji',
             player: event.player,
