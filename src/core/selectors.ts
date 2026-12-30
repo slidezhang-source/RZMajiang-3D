@@ -4,7 +4,6 @@ import type { BaoTingAction, DiscardAction } from '@engine/types/action';
 import type { PlayerId } from '@engine/types/game';
 import type { ChickenRules } from '@engine/config/chicken';
 import type { ScoringRules } from '@engine/config/scoring';
-import { decideExpert } from '@engine/agent/expert';
 import type { PlayerView, UIState } from '@rz-client/state/gameReducer';
 import type { BaoTingDecision } from '@rz-client/state/interaction';
 import type { AIHintState } from '@rz-client/agent/agentHint';
@@ -48,7 +47,6 @@ export interface InteractionDerived {
 export interface TingAnalysisDerived {
   visibleCards: Card[];
   discardTingHints: Map<string, TingHint>;
-  bestKey: string | null;
   currentTingHint: TingHint | null;
   hoveredTingHint: TingHint | undefined;
 }
@@ -155,7 +153,7 @@ export function computeInteractionDerived(
             ? '任选一张打出，随机定听'
             : '十三烂 · 随机定听'
           : baoTingDecision === 'selecting'
-          ? '请选择发光手牌完成报听'
+          ? '请选择带菱标的手牌报听'
           : '请选择报听或过'
         : undefined
       : undefined;
@@ -246,19 +244,6 @@ export function computeTingAnalysis(
         })
       : new Map<string, TingHint>();
 
-  let bestKey: string | null = null;
-  if (canDiscard && discardTingHints.size > 0) {
-    // 描金方印只在本次决策中能打听的候选之间比较，完整提示仍可选择胡牌或杠牌。
-    const snapshot = state.snapshots.findLast(s =>
-      s.playerId === state.selfPlayerId && s.decisionId === state.decisionId && s.phase === 'discard');
-    const choices = snapshot?.availableActions.filter(a =>
-      a.type === 'discard' && discardTingHints.has(cardKey(a.card)));
-    if (snapshot && choices?.length) {
-      const { action } = decideExpert(snapshot, choices);
-      if (action.type === 'discard') bestKey = cardKey(action.card);
-    }
-  }
-
   const currentTingHint =
     state.phase === 'playing' && selfPlayer.hand
       ? getCurrentTingHint(
@@ -278,7 +263,6 @@ export function computeTingAnalysis(
   return {
     visibleCards,
     discardTingHints,
-    bestKey,
     currentTingHint,
     hoveredTingHint,
   };

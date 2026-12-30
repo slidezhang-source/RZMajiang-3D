@@ -79,7 +79,7 @@ test('触屏降分辨率时保留已绘制的牌桌，窗口变化只在绘制�
   assert.equal(result.resized, 720 * 1.75);
 });
 
-test('听牌方印区分同名手牌的首选，报听时撤下朱印，出牌后清除标记', async t => {
+test('可听手牌共享相同大小和材质的菱标，出牌后清除标记', async t => {
   const page = await tablePage(t);
   if (!page) return;
   const result = await page.evaluate(async () => {
@@ -92,7 +92,7 @@ test('听牌方印区分同名手牌的首选，报听时撤下朱印，出牌�
     const hand = [0, 1, 2].map(uid => ({
       uid, visible: true, card: { suit: 'wan', rank: uid ? 6 : 3 }, faceDown: false,
       zone: 'hand', side: 0, playerId: 0, slotIndex: uid, subIndex: 0, groupTotal: 3,
-      highlight: 'none', hasTingMarker: uid > 0, isBestTing: uid === 1,
+      highlight: 'none', hasTingMarker: uid > 0,
     }));
     function seals() {
       const visible = [];
@@ -102,21 +102,17 @@ test('听牌方印区分同名手牌的首选，报听时撤下朱印，出牌�
     pool.syncDescriptors(hand, state);
     pool.tick(1 / 60, 0, state);
     const initial = seals();
-    const distinct = initial.length === 2 && initial[0].material !== initial[1].material &&
-      initial[0].scale.x > initial[1].scale.x;
+    const uniform = initial.length === 2 && initial[0].material === initial[1].material &&
+      initial[0].scale.equals(initial[1].scale);
     const idle = !pool.decorationsMoving;
-    hand[1].isBestTing = false;
-    pool.syncDescriptors(hand, state);
-    const declared = seals();
-    const normalOnly = declared.length === 2 && declared.every(s => s.material === initial[1].material);
     hand[1].zone = 'pending_discard';
     for (const tile of hand) tile.hasTingMarker = false;
     pool.syncDescriptors(hand, state);
     const remaining = seals().length;
     pool.dispose();
-    return { distinct, idle, normalOnly, remaining };
+    return { uniform, idle, remaining };
   });
-  assert.deepEqual(result, { distinct: true, idle: true, normalOnly: true, remaining: 0 });
+  assert.deepEqual(result, { uniform: true, idle: true, remaining: 0 });
 });
 
 test('捉鸡共享绿釉和红釉，流光持续刷新，换局后恢复普通牌并停止重绘', async t => {
@@ -163,4 +159,49 @@ test('捉鸡共享绿釉和红釉，流光持续刷新，换局后恢复普通�
   });
   assert.deepEqual(result, { variants: 5, sameGreen: true, sameRed: true, revealing: true,
     settled: true, charge: true, responsibility: true, matte: true, glow: true, cleared: true, restarted: true });
+});
+
+test('横屏操作按钮在手牌和菱标上方，切换视角和牌面大小后仍能触摸', async t => {
+  const page = await tablePage(t);
+  if (!page) return;
+  await page.evaluate(async () => {
+    await import('/src/ui/hud.css');
+    await import('/src/ui/paper/live.css');
+    const { MahjongWorld } = await import('/src/world/MahjongWorld.ts');
+    document.body.style.margin = '0';
+    document.body.innerHTML = `
+      <div class="rz3d-stage ink-layout" style="height:100dvh">
+        <div class="rz3d-canvas-host"></div>
+        <div class="rz3d-action-zone ink-actions" data-prompt="response">
+          <div aria-live="polite"><div><button data-action="peng">碰</button></div></div>
+        </div>
+      </div>`;
+    const world = new MahjongWorld({ onHoverCardChange() {}, onTileTrigger() {} });
+    world.attach(document.querySelector('.rz3d-canvas-host'), true);
+    window.table = world;
+    window.taps = 0;
+    document.querySelector('button').onclick = () => window.taps++;
+  });
+  const button = page.locator('[data-action=peng]');
+  for (const camera of ['play', 'top']) {
+    for (const size of ['large', 'standard']) {
+      const boundaries = await page.evaluate(({ camera, size }) => {
+        window.table.setCameraMode(camera);
+        window.table.setTileSize(size);
+        const zone = document.querySelector('.rz3d-action-zone');
+        const rect = () => document.querySelector('button').getBoundingClientRect();
+        zone.dataset.prompt = 'response';
+        const response = rect().bottom;
+        zone.dataset.prompt = 'discard';
+        const { top, bottom, height } = rect();
+        const canvas = document.querySelector('canvas').getBoundingClientRect();
+        return { response, top, bottom, height, canvasTop: canvas.top, canvasBottom: canvas.bottom };
+      }, { camera, size });
+      const { response, top, bottom, height, canvasTop, canvasBottom } = boundaries;
+      assert.ok(canvasTop < top && bottom < response && response < canvasBottom - 30, JSON.stringify(boundaries));
+      assert.ok(height >= 44);
+      await button.tap();
+    }
+  }
+  assert.equal(await page.evaluate(() => { window.table.dispose(); return window.taps; }), 4);
 });

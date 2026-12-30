@@ -111,7 +111,7 @@
   color: var(--ink);
 }
 
-/* 正式对局保留原决策按钮和键盘焦点，操作区居中对齐底栏。 */
+/* 换牌、搓牌和回看操作居中对齐底栏。 */
 .ink-layout .ink-actions,
 .ink-layout .rz3d-center-banner:has(.rz3d-settled-actions) {
   top: auto;
@@ -179,6 +179,10 @@
   font-size: 16px;
 }
 .ink-actions .from {
+  color: #fff5d8;
+  background: #102e27ed;
+  border-radius: 4px 10px;
+  padding: 5px 9px;
   display: flex;
   align-items: center;
   gap: 9px;

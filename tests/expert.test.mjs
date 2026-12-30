@@ -39,7 +39,7 @@ test('见杠五单机提示、联机人机和超时托管使用同一版本的�
   assert.deepEqual(game.getPlayerView(s.playerId).discardRecords.at(-1).card, hint.action.card);
 });
 
-test('描金方印只比较当前玩家本次决策中能听的合法舍牌', () => {
+test('听牌候选不依赖专家快照，也不指定首选', () => {
   const hand = ['123456', '23455', '789'].flatMap((ranks, i) =>
     [...ranks].map(rank => ({ rank: Number(rank), suit: ['wan', 'tiao', 'tong'][i] })));
   const players = [0, 1, 2, 3].map(createPlayer);
@@ -55,10 +55,10 @@ test('描金方印只比较当前玩家本次决策中能听的合法舍牌', ()
   };
   const interaction = { selfPlayer: state.players[0], canDiscard: true, handInteractionMode: 'discard' };
   const analyze = () => computeTingAnalysis(state, interaction, preset.scoringRules, preset.chickenRules, null);
-  const { discardTingHints, bestKey } = analyze();
+  const { discardTingHints } = analyze();
   const choices = available.filter(a => discardTingHints.has(cardKey(a.card)));
   assert.ok(choices.length > 1);
-  assert.equal(bestKey, cardKey(decideExpert(snapshot, choices).action.card));
-  state.snapshots = [{ ...snapshot, playerId: 1 }, { ...snapshot, decisionId: 10 }];
-  assert.equal(analyze().bestKey, null);
+  state.snapshots = [];
+  assert.deepEqual(analyze().discardTingHints, discardTingHints);
+  assert.equal('bestKey' in analyze(), false);
 });

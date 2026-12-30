@@ -1018,22 +1018,28 @@
   border-color: rgba(252, 165, 165, 0.7);
 }
 
-.rz3d-cut-caption {
-  position: absolute;
-  top: 55%;
-  left: 50%;
-  z-index: 4;
-  transform: translateX(-50%);
-  pointer-events: none;
-  padding: 6px 22px;
-  background: linear-gradient(90deg, transparent, #102f29ed 12% 88%, transparent);
-  font: 600 clamp(12px, 1.8vh, 16px) 'Songti SC', serif;
-  color: #fff1d1;
+/* 只有实际的碰杠听胡决策离开底栏。给手牌上沿、浮起的牌和听牌菱标留出空间。 */
+.rz3d-stage .rz3d-action-zone:has([aria-live] button) {
+  top: calc(var(--rz3d-hand-top, 62%) - clamp(6px, 1dvh, 12px));
+  bottom: auto;
+  transform: translate(-50%, -100%);
+  max-width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 16px);
   white-space: nowrap;
-  animation: rz3d-wall-cut 1.65s both;
 }
-.rz3d-cut-caption b { color: #ffcf71; margin-right: .5em; }
-@keyframes rz3d-wall-cut {
-  0%, 100% { opacity: 0; }
-  12%, 78% { opacity: 1; }
+/* 响应他人出牌时不能抬牌，贴近手牌以减少对牌河的遮挡。 */
+.rz3d-stage .rz3d-action-zone[data-prompt="response"]:has([aria-live] button) {
+  top: calc(var(--rz3d-hand-edge, 68%) - clamp(8px, 1.5dvh, 16px));
+}
+.rz3d-action-zone:has([aria-live] button) .turn-prompt {
+  display: none;
+}
+.rz3d-action-zone [aria-live] div:has(> button) {
+  flex-wrap: wrap;
+  gap: clamp(8px, 1vw, 16px);
+}
+.rz3d-stage .rz3d-action-zone [aria-live] button {
+  min-height: clamp(46px, 7dvh, 64px);
+  min-width: clamp(56px, 7vw, 94px);
+  touch-action: manipulation;
+  box-shadow: 0 3px 7px #051e1d66, inset 0 1px 0 #fff5;
 }

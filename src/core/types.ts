@@ -67,7 +67,6 @@ export interface PhysicalTileDescriptor {
   isBaoTing?: boolean;
   isDimmed?: boolean;
   hasTingMarker?: boolean;
-  isBestTing?: boolean;
   isExchangeSelected?: boolean;
   isExchangeIncoming?: boolean;
   /** 报听宣言打出的第一张牌（在牌河中横置 90 度展示） */
