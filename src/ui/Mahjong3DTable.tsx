@@ -22,7 +22,6 @@ import AIDecisionDock from '@rz-client/components/AIDecisionDock';
 import TingStatusHint from '@rz-client/components/TingStatusHint';
 import ScoreLedgerModal from '@rz-client/components/ScoreLedgerModal';
 import SettlementModal from '@rz-client/components/SettlementModal';
-import TableEffects from './TableEffects';
 import { GAME_EFFECT_CONFIG, GAME_EFFECT_PLAYBACK_RATE } from '@rz-client/components/gameEffectConfig';
 import { TableSeats } from '@rz-client/components/TableSeats';
 
@@ -48,7 +47,7 @@ import { VOICE_PACK_OPTIONS, type VoicePackId } from '../core/voicePacks';
 import { TileIdentityTracker } from '../core/tileMapper';
 import type { CameraViewMode, TableSide, TileInteractionMeta, TileSizeMode } from '../core/types';
 import { readUrlRoomCode, useTableSession } from '../core/useTableSession';
-import { MahjongWorld } from '../world/MahjongWorld';
+import type { MahjongWorld } from '../world/MahjongWorld';
 import TableLoading from './loading/TableLoading';
 import { randomLoadingTheme } from './loading/theme';
 import {
@@ -332,7 +331,11 @@ export default function Mahjong3DTable() {
     }
   }, [ting.currentTingHint]);
 
-  const [preparedWorld, setPreparedWorld] = useState<MahjongWorld | null>(null);
+  const [prepared, setPrepared] = useState<{
+    world: MahjongWorld;
+    TableEffects: typeof import('./TableEffects').default;
+  }>();
+  const preparedWorld = prepared?.world;
   const [progress, setProgress] = useState(0);
   const [preloadFailed, setPreloadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -507,6 +510,11 @@ export default function Mahjong3DTable() {
     const prepare = async () => {
       try {
         setProgress(5);
+        // 先绘制大厅和进度，再并行加载 WebGL 与特效。两者就绪后一起挂载。
+        const [{ MahjongWorld }, { default: TableEffects }] = await Promise.all([
+          import('../world/MahjongWorld'), import('./TableEffects'),
+        ]);
+        if (cancelled) return;
         world = new MahjongWorld({
           onHoverCardChange: setHoveredHandCard,
           onTileTrigger: (meta) => triggerHandlerRef.current(meta),
@@ -515,7 +523,7 @@ export default function Mahjong3DTable() {
         await world.preload(percent => {
           if (!cancelled) setProgress(percent);
         });
-        if (!cancelled) setPreparedWorld(world);
+        if (!cancelled) setPrepared({ world, TableEffects });
       } catch (error) {
         if (cancelled) return;
         console.error('牌桌初始化失败', error);
@@ -1094,9 +1102,10 @@ export default function Mahjong3DTable() {
     );
   }
 
-  if (!preparedWorld) {
+  if (!prepared) {
     return <div className="rz3d-stage">{preparation}</div>;
   }
+  const { TableEffects } = prepared;
 
   const activeIds = state.players.map((p) => p.id);
   const count = state.players.length;
@@ -1677,6 +1686,9 @@ export default function Mahjong3DTable() {
           {session.soundBlocked && (
             <button type="button" className="rz3d-status-chip" style={{ pointerEvents: 'auto' }}
               onClick={session.unlockSound}>点击恢复声音</button>
+          )}
+          {isOnline && online.sending && (
+            <div className="rz3d-status-chip" role="status">正在确认操作…</div>
           )}
           {isOnline && !online.lobby.connected && (
             <div className="rz3d-status-chip rz3d-status-warn" role="status">

@@ -1,4 +1,4 @@
-import { beginRound, installRoundGate } from './roundGate';
+import { beginRound, cancelOpening, dropOpeningWaiter, installRoundGate } from './roundGate';
 import type { GameStartEvent } from '@engine/types/event';
 import { resolveNextDealerFromSettlement } from '../core/roundOpening';
 import {
@@ -43,6 +43,9 @@ export interface ExtendedRoomStateView extends RoomStateView {
 }
 
 type InternalSeat = {
+  connection: { id: string } | null;
+  resumeToken: string;
+  temporaryBot?: boolean;
   playerId: PlayerId;
   ready: boolean;
   control: 'human' | 'bot' | 'disconnect_fallback';
@@ -53,7 +56,9 @@ interface InternalGameRoom {
   seats: Array<InternalSeat | null>;
   hostPlayerId: PlayerId;
   roomRevision: number;
-  game: unknown;
+  game: GameSession | null;
+  decisionTimers: Map<PlayerId, ReturnType<typeof setTimeout>>;
+  offerDecision: (snapshot: import('@engine/types/snapshot').DecisionSnapshot, revision: number) => void;
   ledger: { version: number; games: unknown[] };
   startGame: (playerId: PlayerId) => void;
   setReady: (playerId: PlayerId, ready: boolean) => void;
@@ -191,14 +196,49 @@ export function continueRoomSeries(room: GameRoom, playerId: PlayerId, rawLimit:
   }
   internal.roomRevision += 1;
 
-  if (areAllSeatsReadyForNextRound(internal)) {
-    internal.status = 'waiting';
-    internal.game = null;
-    internal.startGame(internal.hostPlayerId);
-    return;
-  }
+  if (startIfReady(internal)) return;
 
   internal.broadcastRoomState();
+}
+
+// 对局期间保留玩家编号和账本，临时人机只接管到返回大厅为止。
+export function departSeat(room: GameRoom, playerId: PlayerId) {
+  const internal = room as unknown as InternalGameRoom;
+  const seat = internal.seats[playerId];
+  if (!seat || seat.control === 'bot' || internal.status === 'closed') return;
+  seat.connection = null;
+  seat.resumeToken = '';
+  seat.control = 'bot';
+  seat.temporaryBot = true;
+  seat.ready = true;
+  if (internal.status === 'waiting') internal.seats[playerId] = null;
+  if (internal.hostPlayerId === playerId) {
+    const next = internal.seats.find(s => s?.connection) ??
+      internal.seats.find(s => s?.control === 'disconnect_fallback');
+    if (!next) {
+      closeRoom(room);
+      return;
+    }
+    internal.hostPlayerId = next.playerId;
+  }
+  internal.roomRevision++;
+  if (internal.status === 'settled' && internal.seats.some(s => s?.connection)) {
+    const meta = getRoomMetaState(room);
+    if (meta.roundsPlayedInSeries < meta.roundLimit && startIfReady(internal)) return;
+  }
+  internal.broadcastRoomState();
+  const pending = internal.game?.getPendingDecision(playerId);
+  if (pending && internal.game) internal.offerDecision(pending, internal.game.getGameRevision());
+  dropOpeningWaiter(room, playerId);
+}
+
+export function closeRoom(room: GameRoom) {
+  const internal = room as unknown as InternalGameRoom;
+  cancelOpening(room);
+  for (const timer of internal.decisionTimers.values()) clearTimeout(timer);
+  internal.decisionTimers.clear();
+  internal.game = null;
+  internal.status = 'closed';
 }
 
 export function endRoomSeries(room: GameRoom, playerId: PlayerId): void {
@@ -207,6 +247,9 @@ export function endRoomSeries(room: GameRoom, playerId: PlayerId): void {
     throw new Error('只有房主可以结束对局');
   }
   const state = getRoomMetaState(room);
+  if (internal.status !== 'settled' || state.roundsPlayedInSeries < state.roundLimit) {
+    throw new Error('当前未到本场结束汇总阶段');
+  }
   internal.status = 'waiting';
   internal.game = null;
   state.roundsPlayedInSeries = 0;
@@ -220,10 +263,23 @@ export function endRoomSeries(room: GameRoom, playerId: PlayerId): void {
   internal.ledger.games.length = 0;
   for (const seat of internal.seats) {
     if (!seat) continue;
-    seat.ready = seat.control !== 'human';
+    if (seat.temporaryBot) internal.seats[seat.playerId] = null;
+    else seat.ready = seat.control === 'bot';
   }
   internal.roomRevision += 1;
   internal.broadcastRoomState();
+}
+
+function startIfReady(internal: InternalGameRoom) {
+  if (!areAllSeatsReadyForNextRound(internal)) return false;
+  // 结算后才断线的席位仍可能是未准备态，统一与上游开局校验对齐。
+  for (const seat of internal.seats) {
+    if (seat?.control === 'disconnect_fallback') seat.ready = true;
+  }
+  internal.status = 'waiting';
+  internal.game = null;
+  internal.startGame(internal.hostPlayerId);
+  return true;
 }
 
 function areAllSeatsReadyForNextRound(internal: InternalGameRoom): boolean {
@@ -365,12 +421,7 @@ export function installRoomExtensions(): void {
       seat.ready = Boolean(ready);
       internal.roomRevision += 1;
 
-      if (areAllSeatsReadyForNextRound(internal)) {
-        internal.status = 'waiting';
-        internal.game = null;
-        internal.startGame(internal.hostPlayerId);
-        return;
-      }
+      if (startIfReady(internal)) return;
 
       internal.broadcastRoomState();
       return;

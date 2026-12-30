@@ -5,27 +5,22 @@ import type { OpeningExchangeRules } from '@engine/config/exchange';
 import type { AgentStrategyProfile } from '@engine/agent/types';
 import type { PlayerId } from '@engine/types/game';
 import type {
-  ClientCommandType,
   CommandResultPayload,
   DecisionRequiredPayload,
   ErrorPayload,
   PlayerGameView,
   ProjectedGameEvent,
-  RoomBindingPayload,
   RoomSeatView,
   RoomStateView,
   ServerMessageEnvelope,
 } from '@server/protocol';
 import { settlementEffects, winningEffects } from '@rz-client/components/settlementEffects';
-import { OnlineGameClient } from '@rz-client/online/OnlineGameClient';
+import { RoomConnection } from './roomConnection';
 import { resolveRuleProfileGameRules, type RuleProfile } from '@rz-client/rules/ruleProfiles';
 import { createInitialState, gameReducer, type GameEffect, type UIState } from '@rz-client/state/gameReducer';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { loadSelfVoicePack, type SeatVoicesMap, type VoicePackId } from './voicePacks';
 
-const RESUME_STORAGE_KEY = 'rzmajiang-online-resume';
-
-type ResumeBinding = RoomBindingPayload;
 type RoomRuleFields = 'scoringRules' | 'chickenRules';
 
 function roomRules(profile: RuleProfile) {
@@ -59,23 +54,6 @@ export interface OnlineLobbyState {
   error: string | null;
 }
 
-function loadResumeBinding(): ResumeBinding | null {
-  try {
-    const raw = localStorage.getItem(RESUME_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as ResumeBinding) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveResumeBinding(binding: ResumeBinding): void {
-  localStorage.setItem(RESUME_STORAGE_KEY, JSON.stringify(binding));
-}
-
-function clearResumeBinding(): void {
-  localStorage.removeItem(RESUME_STORAGE_KEY);
-}
-
 /**
  * 联机房间会话 Hook：
  * - 复用上游协议与状态归约，支持初始金币随房下发；
@@ -88,6 +66,7 @@ export function useOnlineRoomGame(enabled = true): {
   dealComplete: boolean;
   acknowledgeDeal: () => void;
   lobby: OnlineLobbyState;
+  sending: boolean;
   createRoom: (nickname: string, initialCoins?: number, roundLimit?: number, profile?: RuleProfile) => Promise<void>;
   setRuleProfile: (profile: RuleProfile) => void;
   joinRoom: (roomCode: string, nickname: string) => Promise<void>;
@@ -123,12 +102,10 @@ export function useOnlineRoomGame(enabled = true): {
     room: null,
     error: null,
   });
-  const clientRef = useRef<OnlineGameClient | null>(null);
-  const bindingRef = useRef<ResumeBinding | null>(loadResumeBinding());
+  const clientRef = useRef<RoomConnection | null>(null);
+  const [sending, setSending] = useState(false);
   const gameRevisionRef = useRef(0);
   const decisionIdRef = useRef<number | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const intentionallyClosedRef = useRef(false);
   const effectIdRef = useRef(0);
 
   const resetRound = useCallback(() => {
@@ -151,13 +128,8 @@ export function useOnlineRoomGame(enabled = true): {
   }, [completed, stepCount, round?.id]);
 
   const acknowledgeDeal = useCallback(() => {
-    const binding = bindingRef.current;
-    if (!binding || !round?.steps || roundId.current !== round.id || !lobby.connected) return;
-    try {
-      clientRef.current?.send('opening_ready' as ClientCommandType, { roundId: round.id }, binding.roomId);
-    } catch {
-      // 断线重连后按服务端快照重新确认，未恢复时由房间超时推进。
-    }
+    if (!round?.steps || roundId.current !== round.id || !lobby.connected) return;
+    clientRef.current?.send('opening_ready', { roundId: round.id });
   }, [round, lobby.connected]);
 
   const enqueueEffect = useCallback((effect: Omit<GameEffect, 'id'>) => {
@@ -298,15 +270,6 @@ export function useOnlineRoomGame(enabled = true): {
     (message: ServerMessageEnvelope) => {
       if (typeof message.gameRevision === 'number') gameRevisionRef.current = message.gameRevision;
       switch (message.type) {
-        case 'room_created':
-        case 'room_joined':
-        case 'room_resumed': {
-          const binding = message.payload as ResumeBinding;
-          bindingRef.current = binding;
-          saveResumeBinding(binding);
-          setLobby((current) => ({ ...current, error: null, reconnecting: false }));
-          break;
-        }
         case 'room_state': {
           const room = message.payload as ReceivedRoomState;
           // 整场结束后才回到大厅，普通续局由 game_started 隔离每一局。
@@ -347,8 +310,6 @@ export function useOnlineRoomGame(enabled = true): {
               ...current,
               error: `操作未执行：${result.reason ?? '未知原因'}`,
             }));
-            const binding = bindingRef.current;
-            if (binding) clientRef.current?.send('request_sync', {}, binding.roomId);
           } else {
             setLobby((current) => ({ ...current, error: null }));
           }
@@ -365,75 +326,34 @@ export function useOnlineRoomGame(enabled = true): {
     [handleGameEvent, resetRound],
   );
 
-  const scheduleReconnect = useCallback(() => {
-    if (intentionallyClosedRef.current || !bindingRef.current || reconnectTimerRef.current) return;
-    setLobby((current) => ({ ...current, reconnecting: true }));
-    reconnectTimerRef.current = setTimeout(() => {
-      reconnectTimerRef.current = null;
-      const binding = bindingRef.current;
-      const client = clientRef.current;
-      if (!binding || !client) return;
-      void client
-        .connect()
-        .then(() =>
-          client.send('resume_room', {
-            roomCode: binding.roomCode,
-            resumeToken: binding.resumeToken,
-          }),
-        )
-        .catch(() => scheduleReconnect());
-    }, 1_000);
-  }, []);
-
   useEffect(() => {
     if (!enabled) return;
-    intentionallyClosedRef.current = false;
-    const client = new OnlineGameClient({
-      onMessage: handleMessage,
-      onConnectionChange: (connected) => {
-        setLobby((current) => ({
-          ...current,
-          connected,
-          reconnecting: connected ? false : current.reconnecting,
-        }));
-        if (!connected) scheduleReconnect();
+    const client = new RoomConnection({
+      message: handleMessage,
+      pending: setSending,
+      status: (connected, reconnecting) => {
+        if (!connected) decisionIdRef.current = null;
+        setLobby(current => ({ ...current, connected, reconnecting, error: null }));
+      },
+      reset: error => {
+        setLobby({ connected: false, reconnecting: false, room: null, error });
+        resetRound();
       },
     });
     clientRef.current = client;
-    const binding = bindingRef.current;
-    if (binding) {
-      setLobby((current) => ({ ...current, reconnecting: true, error: null }));
-      void client
-        .connect()
-        .then(() =>
-          client.send('resume_room', {
-            roomCode: binding.roomCode,
-            resumeToken: binding.resumeToken,
-          }),
-        )
-        .catch(() => scheduleReconnect());
-    }
+    client.resume();
+    window.addEventListener('online', client.resume);
     return () => {
-      intentionallyClosedRef.current = true;
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      client.close();
+      window.removeEventListener('online', client.resume);
+      client.dispose();
       clientRef.current = null;
     };
-  }, [enabled, handleMessage, scheduleReconnect]);
-
-  const connect = useCallback(async () => {
-    intentionallyClosedRef.current = false;
-    const client = clientRef.current;
-    if (!client) throw new Error('联机客户端尚未初始化');
-    await client.connect();
-    return client;
-  }, []);
+  }, [enabled, handleMessage, resetRound]);
 
   const createRoom = useCallback(
     async (nickname: string, initialCoins?: number, roundLimit?: number, profile?: RuleProfile) => {
       setLobby((current) => ({ ...current, error: null }));
-      const client = await connect();
-      client.send('create_room', {
+      await clientRef.current?.enter('create_room', {
         nickname,
         ...(profile && roomRules(profile)),
         voicePack: loadSelfVoicePack(),
@@ -441,174 +361,67 @@ export function useOnlineRoomGame(enabled = true): {
         ...(roundLimit === undefined ? {} : { roundLimit }),
       });
     },
-    [connect],
+    [],
   );
 
   const joinRoom = useCallback(
     async (roomCode: string, nickname: string) => {
       setLobby((current) => ({ ...current, error: null }));
-      const client = await connect();
-      client.send('join_room', { roomCode, nickname, voicePack: loadSelfVoicePack() });
+      await clientRef.current?.enter('join_room', { roomCode, nickname, voicePack: loadSelfVoicePack() });
     },
-    [connect],
+    [],
   );
-
-  const setReady = useCallback((ready: boolean) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('set_ready', { ready }, binding.roomId);
-  }, []);
-
-  const addBot = useCallback((strategy: AgentStrategyProfile) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('add_bot', { strategy }, binding.roomId);
-  }, []);
-
-  const removeBot = useCallback((playerId: PlayerId) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('remove_bot', { playerId }, binding.roomId);
-  }, []);
-
-  const setSeatStrategy = useCallback((playerId: PlayerId, strategy: AgentStrategyProfile) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('set_seat_strategy', { playerId, strategy }, binding.roomId);
-  }, []);
-
-  const setSeatVoice = useCallback((voicePack: VoicePackId) => {
-    const binding = bindingRef.current;
-    if (binding) {
-      clientRef.current?.send(
-        'set_seat_voice' as ClientCommandType,
-        { voicePack },
-        binding.roomId,
-      );
-    }
-  }, []);
-
-  const startGame = useCallback(() => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('start_game', {}, binding.roomId);
-  }, []);
-
-  const setGameRules = useCallback((rules: import('@engine/config/game').GameRules) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('set_game_rules', { rules }, binding.roomId);
-  }, []);
-
-  const setExchangeRules = useCallback((rules: OpeningExchangeRules | null) => {
-    const binding = bindingRef.current;
-    if (binding) clientRef.current?.send('set_exchange_rules', { rules }, binding.roomId);
-  }, []);
-
-  const setInitialCoins = useCallback((initialCoins: number) => {
-    const binding = bindingRef.current;
-    if (binding) {
-      clientRef.current?.send(
-        'set_initial_coins' as ClientCommandType,
-        { initialCoins },
-        binding.roomId,
-      );
-    }
-  }, []);
-
-  const setRoundLimit = useCallback((roundLimit: number) => {
-    const binding = bindingRef.current;
-    if (binding) {
-      clientRef.current?.send(
-        'set_round_limit' as ClientCommandType,
-        { roundLimit },
-        binding.roomId,
-      );
-    }
-  }, []);
-
-  const continueSeries = useCallback((roundLimit: number) => {
-    const binding = bindingRef.current;
-    if (binding) {
-      clientRef.current?.send(
-        'continue_series' as ClientCommandType,
-        { roundLimit },
-        binding.roomId,
-      );
-    }
-  }, []);
-
-  const endSeries = useCallback(() => {
-    const binding = bindingRef.current;
-    if (binding) {
-      clientRef.current?.send('end_series' as ClientCommandType, {}, binding.roomId);
-    }
-  }, []);
 
   const finishExchangeAnimation = useCallback(() => dispatch({ type: 'END_EXCHANGE_ANIMATION' }), []);
 
-  // 牌桌原地准备：不再 RESET 回组队大厅，仅标记本家已准备，等全员就绪后服务端自动开局
-  const rematch = useCallback(() => {
-    const binding = bindingRef.current;
-    if (!binding) return;
-    clientRef.current?.send('set_ready', { ready: true }, binding.roomId);
-  }, []);
-
   const performAction = useCallback((action: Action) => {
-    const binding = bindingRef.current;
     const decisionId = decisionIdRef.current;
-    const client = clientRef.current;
-    if (!binding || decisionId === null || !client) return;
-    decisionIdRef.current = null;
-    dispatch({ type: 'ACTION_DONE' });
-    client.submitAction(binding.roomId, decisionId, gameRevisionRef.current, action);
+    if (decisionId === null) return;
+    clientRef.current?.send('submit_action', {
+      decisionId, observedGameRevision: gameRevisionRef.current, action,
+    });
   }, []);
 
   const dismissGameEffect = useCallback((id: number) => {
     dispatch({ type: 'DISMISS_GAME_EFFECT', id });
   }, []);
 
-  const leaveRoom = useCallback(() => {
-    const binding = bindingRef.current;
-    intentionallyClosedRef.current = true;
-    if (binding) clientRef.current?.send('leave_room', {}, binding.roomId);
-    clientRef.current?.close();
-    bindingRef.current = null;
-    clearResumeBinding();
-    setLobby({ connected: false, reconnecting: false, room: null, error: null });
-    resetRound();
-  }, [resetRound]);
+  const leaveRoom = useCallback(() => clientRef.current?.leave(), []);
+  const blocked = sending || !lobby.connected;
 
   return {
-    state,
+    state: blocked && state.waitingForHuman
+      ? { ...state, waitingForHuman: false, availableActions: [], decisionId: null }
+      : state,
     round,
     resumeDeal,
     dealComplete: stepCount > 0 && completed >= stepCount,
     acknowledgeDeal,
     lobby,
+    sending,
     createRoom,
     joinRoom,
-    setReady,
-    addBot,
-    removeBot,
-    setSeatStrategy,
-    setSeatVoice,
-    startGame,
-    setAIInterval(ms) {
-      const binding = bindingRef.current;
-      if (binding) clientRef.current?.send('set_ai_interval', { ms }, binding.roomId);
-    },
-    setTrusteeship(enabled) {
-      const binding = bindingRef.current;
-      if (binding) clientRef.current?.send('set_trusteeship', { enabled }, binding.roomId);
-    },
-    setExchangeRules,
-    setInitialCoins,
-    setRoundLimit,
-    continueSeries,
-    endSeries,
-    setGameRules,
+    setReady: ready => clientRef.current?.send('set_ready', { ready }),
+    addBot: strategy => clientRef.current?.send('add_bot', { strategy }),
+    removeBot: playerId => clientRef.current?.send('remove_bot', { playerId }),
+    setSeatStrategy: (playerId, strategy) => clientRef.current?.send('set_seat_strategy', { playerId, strategy }),
+    setSeatVoice: voicePack => clientRef.current?.send('set_seat_voice', { voicePack }),
+    startGame: () => clientRef.current?.send('start_game', {}),
+    setAIInterval: ms => clientRef.current?.send('set_ai_interval', { ms }),
+    setTrusteeship: enabled => clientRef.current?.send('set_trusteeship', { enabled }),
+    setExchangeRules: rules => clientRef.current?.send('set_exchange_rules', { rules }),
+    setInitialCoins: initialCoins => clientRef.current?.send('set_initial_coins', { initialCoins }),
+    setRoundLimit: roundLimit => clientRef.current?.send('set_round_limit', { roundLimit }),
+    continueSeries: roundLimit => clientRef.current?.send('continue_series', { roundLimit }),
+    endSeries: () => clientRef.current?.send('end_series', {}),
+    setGameRules: rules => clientRef.current?.send('set_game_rules', { rules }),
     setRuleProfile(profile) {
-      const binding = bindingRef.current;
-      if (!binding || !lobby.connected) throw new Error('连接已断开，请重连后再保存');
-      clientRef.current?.send('set_game_rules', roomRules(profile), binding.roomId);
+      if (!clientRef.current?.send('set_game_rules', roomRules(profile))) {
+        throw new Error('连接已断开，请重连后再保存');
+      }
     },
     finishExchangeAnimation,
-    rematch,
+    rematch: () => clientRef.current?.send('set_ready', { ready: true }),
     performAction,
     dismissGameEffect,
     leaveRoom,

@@ -36,7 +36,7 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
   const preset = RULE_PRESETS.find(item => matchingRulePreset({ ...profile, name: item.name }));
   const ruleName = preset?.name ?? '自定义规则';
   const self = room?.seats[room.selfPlayerId];
-  const canEdit = !room || Boolean(self?.isHost && room.status === 'waiting');
+  const canEdit = !room || Boolean(connected && self?.isHost && room.status === 'waiting');
   const empty = room?.seats.some(s => !s);
   const ready = room?.seats.every(s => s && (s.isHost || s.ready));
   const copyCode = async (value: string) => {
@@ -48,7 +48,7 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
     }
   };
   async function enter(join: boolean) {
-    if (busy) return;
+    if (busy || reconnecting) return;
     setBusy(true);
     setMessage('');
     try {
@@ -78,11 +78,11 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
             <div className="hall-join">
               <label>房号<input aria-label="房间码" inputMode="numeric" maxLength={6} placeholder="六位房间码"
                 value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>
-              <button className={'paper-btn' + (invite ? ' primary' : '')} disabled={busy || code.length !== 6}>加入房间</button>
+              <button className={'paper-btn' + (invite ? ' primary' : '')} disabled={busy || reconnecting || code.length !== 6}>加入房间</button>
             </div>
             {invite && <button className="hall-link" type="button" onClick={() => copyCode(invite)}>复制邀请房号 {invite}</button>}
             <button className={'paper-btn' + (invite ? '' : ' primary')} type="button"
-              disabled={busy} onClick={() => enter(false)}>创建房间</button>
+              disabled={busy || reconnecting} onClick={() => enter(false)}>创建房间</button>
           </form>
         ) : (
           <>
@@ -109,9 +109,9 @@ export function PaperLobby({ online, invite, coins, rounds, children, onExit }: 
             <div className="hall-actions">
               {self?.isHost ? <>
                 {!ready && <small>{empty ? '等待座位补齐' : '等待其他玩家准备'}</small>}
-                {empty && <button className="paper-btn" onClick={() => online.addBot(DEFAULT_AGENT_STRATEGY)}>添加人机</button>}
+                {empty && <button className="paper-btn" disabled={!canEdit} onClick={() => online.addBot(DEFAULT_AGENT_STRATEGY)}>添加人机</button>}
                 <button className="paper-btn primary" disabled={!ready || !canEdit} onClick={online.startGame}>开始牌局</button>
-              </> : <button className="paper-btn primary" onClick={() => online.setReady(!self?.ready)}>
+              </> : <button className="paper-btn primary" disabled={!connected} onClick={() => online.setReady(!self?.ready)}>
                 {self?.ready ? '取消准备' : '准备'}
               </button>}
             </div>
