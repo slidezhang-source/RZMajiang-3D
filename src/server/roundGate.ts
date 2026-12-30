@@ -69,6 +69,20 @@ export function openingReady(room: GameRoom, player: PlayerId, roundId: unknown)
   if (!round.gate.waiting.size) release(internal, round);
 }
 
+// 离线席位无需等待动画确认；重连后直接接收当前快照。
+export function dropOpeningWaiter(room: GameRoom, player: PlayerId) {
+  const round = current(room as unknown as Room);
+  if (round?.gate) openingReady(room, player, round.info.id);
+}
+
+export function cancelOpening(room: GameRoom) {
+  const round = current(room as unknown as Room);
+  if (round?.gate) {
+    clearTimeout(round.gate.timer);
+    round.gate = undefined;
+  }
+}
+
 export function installRoundGate(proto: object) {
   const room = proto as Room;
   const { offerDecision, scheduleFallback, sendState } = room;

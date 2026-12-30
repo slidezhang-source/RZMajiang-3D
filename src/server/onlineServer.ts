@@ -1,4 +1,4 @@
-import { isOpening, openingReady } from './roundGate';
+import { dropOpeningWaiter, isOpening, openingReady } from './roundGate';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -29,6 +29,8 @@ import {
   type SubmitActionPayload,
 } from '@server/protocol';
 import {
+  closeRoom,
+  departSeat,
   continueRoomSeries,
   endRoomSeries,
   getRoomMetaState,
@@ -73,6 +75,21 @@ const EXTENDED_COMMANDS = [
   'opening_ready',
 ] as const;
 
+function seatRetentionMs(status: ReturnType<GameRoom['getStatus']>) {
+  return (status === 'waiting' ? 5 : status === 'settled' ? 10 : 15) * 60_000;
+}
+
+export function expireSeats(offline: Map<GameRoom, Map<PlayerId, number>>, now: number) {
+  for (const [room, deadlines] of offline) {
+    for (const [player, deadline] of deadlines) {
+      if (deadline > now) continue;
+      deadlines.delete(player);
+      departSeat(room, player);
+    }
+    if (!deadlines.size) offline.delete(room);
+  }
+}
+
 export function createOnlineServer(
   overrides: Partial<OnlineServerConfig> = {},
   roomRules: Pick<GameRoomOptions, 'scoringRules' | 'chickenRules'> = {},
@@ -84,6 +101,44 @@ export function createOnlineServer(
     disconnectGraceMs: config.disconnectGraceMs,
   });
   const liveConnections = new Set<LiveConnection>();
+  const offline = new Map<GameRoom, Map<PlayerId, number>>();
+  const owners = new Map<string, LiveConnection>();
+  let stopping = false;
+
+  function bind(connection: LiveConnection, room: GameRoom, playerId: PlayerId) {
+    const key = room.roomId + ':' + playerId;
+    const previous = owners.get(key);
+    if (previous && previous !== connection) {
+      previous.bound = null;
+      sendError(previous, { code: 'SESSION_REPLACED', message: '此座位已在其他页面恢复' });
+      previous.socket.close(4001, 'Session replaced');
+    }
+    owners.set(key, connection);
+    connection.bound = { room, playerId };
+    const deadlines = offline.get(room);
+    deadlines?.delete(playerId);
+    if (!deadlines?.size) offline.delete(room);
+  }
+
+  function unbind(connection: LiveConnection, leave: boolean) {
+    if (!connection.bound) return;
+    const { room, playerId } = connection.bound;
+    connection.bound = null;
+    if (room.getConnectionPlayer(connection.id) !== playerId) return;
+    owners.delete(room.roomId + ':' + playerId);
+    if (stopping) return;
+    if (leave) {
+      departSeat(room, playerId);
+      if (room.getStatus() === 'closed') rooms.deleteClosedRooms();
+      return;
+    }
+    room.disconnect(connection.id);
+    dropOpeningWaiter(room, playerId);
+    const deadlines = offline.get(room) ?? new Map<PlayerId, number>();
+    deadlines.set(playerId, Date.now() + seatRetentionMs(room.getStatus()));
+    offline.set(room, deadlines);
+  }
+
   const httpServer = createServer((request, response) =>
     handleHttp(request, response, config.path),
   );
@@ -117,12 +172,13 @@ export function createOnlineServer(
     socket.on('message', (data: RawData) => handleMessage(connection, data));
     socket.on('close', () => {
       liveConnections.delete(connection);
-      rooms.disconnect(connection.id);
+      unbind(connection, false);
     });
     socket.on('error', (error: Error) => console.error(`[联机服务] WebSocket 错误: ${error.message}`));
   });
 
   const heartbeat = setInterval(() => {
+    expireSeats(offline, Date.now());
     rooms.deleteClosedRooms();
     for (const connection of liveConnections) {
       if (!connection.alive) {
@@ -156,7 +212,7 @@ export function createOnlineServer(
     } catch (error) {
       sendError(connection, {
         commandId: parsed.commandId,
-        code: 'COMMAND_REJECTED',
+        code: parsed.type === 'resume_room' ? 'RESUME_REJECTED' : 'COMMAND_REJECTED',
         message: error instanceof Error ? error.message : '命令执行失败',
       });
     }
@@ -187,7 +243,7 @@ export function createOnlineServer(
       if (isVoicePackId(payload?.voicePack)) {
         meta.seatVoices = defaultSeatVoices(0, payload.voicePack);
       }
-      connection.bound = { room, playerId: 0 };
+      bind(connection, room, 0);
       room.announceHostBinding();
       return;
     }
@@ -197,7 +253,7 @@ export function createOnlineServer(
       const room = rooms.getByCode(payload?.roomCode || '');
       if (!room) throw new Error('房间不存在');
       const binding = room.join(connection, sanitizeNickname(payload?.nickname));
-      connection.bound = { room, playerId: binding.selfPlayerId };
+      bind(connection, room, binding.selfPlayerId);
       if (isVoicePackId(payload?.voicePack)) {
         setRoomSeatVoice(room, binding.selfPlayerId, payload.voicePack);
       }
@@ -209,7 +265,7 @@ export function createOnlineServer(
       const room = rooms.getByCode(payload?.roomCode || '');
       if (!room) throw new Error('房间不存在');
       const binding = room.resume(connection, payload?.resumeToken || '');
-      connection.bound = { room, playerId: binding.selfPlayerId };
+      bind(connection, room, binding.selfPlayerId);
       return;
     }
 
@@ -273,8 +329,7 @@ export function createOnlineServer(
         room.requestSync(playerId);
         break;
       case 'leave_room':
-        room.leave(playerId);
-        connection.bound = null;
+        unbind(connection, true);
         break;
       case 'ping':
         room.sendPong(playerId, { echo: command.payload });
@@ -286,6 +341,8 @@ export function createOnlineServer(
 
   function requireBound(connection: LiveConnection, roomId?: string): BoundRoom {
     if (!connection.bound) throw new Error('连接尚未加入房间');
+    const { room, playerId } = connection.bound;
+    if (room.getConnectionPlayer(connection.id) !== playerId) throw new Error('当前连接已失效');
     if (roomId && roomId !== connection.bound.room.roomId) {
       throw new Error('roomId 与当前连接不匹配');
     }
@@ -337,7 +394,14 @@ export function createOnlineServer(
       }),
     close: () =>
       new Promise((resolve) => {
+        stopping = true;
         clearInterval(heartbeat);
+        for (const room of offline.keys()) closeRoom(room);
+        for (const connection of owners.values()) {
+          if (connection.bound) closeRoom(connection.bound.room);
+        }
+        offline.clear();
+        owners.clear();
         for (const connection of liveConnections) connection.socket.terminate();
         webSocketServer.close(() => httpServer.close(() => resolve()));
       }),
